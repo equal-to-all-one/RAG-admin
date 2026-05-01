@@ -109,5 +109,6 @@
 	"repository": {
 		"type": "git",
 		"url": "https://gitee.com/huge-dream/django-vue3-admin.git"
-	}
+	},
+	"type": "module"
 }

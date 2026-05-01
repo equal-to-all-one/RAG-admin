@@ -35,7 +35,7 @@ services:
       - ./backend:/backend
       - ./logs/log:/var/log
     ports:
-      - "8000:8000"
+      - "18000:8000"
     expose:
       - "8000"
     restart: always
@@ -49,7 +49,7 @@ services:
     privileged: true
     restart: always
     ports:
-      - "3306:3306"
+      - "13306:3306"
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD}
       MYSQL_DATABASE: "django-vue3-admin"
