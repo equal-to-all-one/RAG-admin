@@ -101,12 +101,12 @@ WSGI_APPLICATION = "application.wsgi.application"
 
 DATABASES = {
     "default": {
-        "ENGINE": DATABASE_ENGINE,
-        "NAME": DATABASE_NAME,
-        "USER": DATABASE_USER,
-        "PASSWORD": DATABASE_PASSWORD,
-        "HOST": DATABASE_HOST,
-        "PORT": DATABASE_PORT,
+        "ENGINE": os.environ.get("DATABASE_ENGINE", "django.db.backends.postgresql"),
+        "NAME": os.environ.get("POSTGRES_DB", DATABASE_NAME),
+        "USER": os.environ.get("POSTGRES_USER", DATABASE_USER),
+        "PASSWORD": os.environ.get("POSTGRES_PASSWORD", DATABASE_PASSWORD),
+        "HOST": os.environ.get("POSTGRES_HOST", DATABASE_HOST),
+        "PORT": os.environ.get("POSTGRES_PORT", DATABASE_PORT),
     }
 }
 AUTH_USER_MODEL = "system.Users"

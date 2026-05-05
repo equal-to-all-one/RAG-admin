@@ -3,7 +3,7 @@ services:
   dvadmin3-web:
     container_name: dvadmin3-web
     ports:
-      - "8080:8080"
+      - "18080:8080"
     build:
       context: ./
       dockerfile: ./docker_env/web/Dockerfile
@@ -26,10 +26,12 @@ services:
     container_name: dvadmin3-django
     working_dir: /backend
     depends_on:
-      - dvadmin3-mysql
+      - dvadmin3-postgres
     environment:
       PYTHONUNBUFFERED: 1
-      DATABASE_HOST: dvadmin3-mysql
+      DATABASE_HOST: dvadmin3-postgres
+      POSTGRES_HOST: dvadmin3-postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-DVADMIN3}
       TZ: Asia/Shanghai
     volumes:
       - ./backend:/backend
@@ -43,26 +45,19 @@ services:
       network:
         ipv4_address: 177.10.0.12
 
-  dvadmin3-mysql:
-    image: mysql:8.0
-    container_name: dvadmin3-mysql
+  dvadmin3-postgres:
+    image: pgvector/pgvector:pg15
+    container_name: dvadmin3-postgres
     privileged: true
     restart: always
     ports:
-      - "13306:3306"
+      - "15432:5432"
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_PASSWORD}
-      MYSQL_DATABASE: "django-vue3-admin"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-DVADMIN3}
+      POSTGRES_DB: "django-vue3-admin"
       TZ: Asia/Shanghai
-    command:
-      --wait_timeout=31536000
-      --interactive_timeout=31536000
-      --max_connections=1000
-      --default-authentication-plugin=mysql_native_password
     volumes:
-      - "./docker_env/mysql/data:/var/lib/mysql"
-      - "./docker_env/mysql/conf.d:/etc/mysql/conf.d"
-      - "./docker_env/mysql/logs:/logs"
+      - "./docker_env/postgres/data:/var/lib/postgresql/data"
     networks:
       network:
         ipv4_address: 177.10.0.13
@@ -75,10 +70,12 @@ services:
     container_name: dvadmin3-celery
     working_dir: /backend
     depends_on:
-      - dvadmin3-mysql
+      - dvadmin3-postgres
     environment:
       PYTHONUNBUFFERED: 1
-      DATABASE_HOST: dvadmin3-mysql
+      DATABASE_HOST: dvadmin3-postgres
+      POSTGRES_HOST: dvadmin3-postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-DVADMIN3}
       TZ: Asia/Shanghai
     volumes:
       - ./backend:/backend
