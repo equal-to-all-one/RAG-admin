@@ -4,6 +4,41 @@
 
 .history/
 .vscode/
+
+# Node/Vue files
+node_modules/
+web/node_modules/
+web/dist/
 web/package-lock.json
 
+# Python/Django files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+backend/db.sqlite3
+backend/celerybeat-schedule*
+*.sqlite3
+backend/logs/*.log
+backend/logs/log/
+/media/
+/backend/media/
+
+# Docker databases/volumes
+docker_env/mysql/data/
+docker_env/postgres/data/
+docker_env/redis/data/
+redis-*/dump.rdb
+redis-*/redis*.pid
+
+# Environment files
+.env
+.env.local
+.env.*.local
+backend/conf/env.py
+
+# OS generated files
+.DS_Store
+Thumbs.db
 *.bat
