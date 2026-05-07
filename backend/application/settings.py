@@ -60,6 +60,7 @@ INSTALLED_APPS = [
     "captcha",
     "channels",
     "dvadmin.system",
+    "application.knowledge_base",
 ]
 
 MIDDLEWARE = [
