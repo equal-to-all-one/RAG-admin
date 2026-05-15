@@ -3,7 +3,14 @@ import { resolve } from 'path';
 import { defineConfig, loadEnv, ConfigEnv } from 'vite';
 import vueSetupExtend from 'vite-plugin-vue-setup-extend';
 import vueJsx from '@vitejs/plugin-vue-jsx'
-import { generateVersionFile } from "/@/utils/upgrade";
+import fs from 'fs';
+
+function generateVersionFile() {
+        // 生成版本文件到public目录下
+        const package_version = process.env.npm_package_version;
+        const version = `${package_version}.${new Date().getTime()}`;
+        fs.writeFileSync(`public/version-build`, version);
+}
 
 const pathResolve = (dir: string) => {
 	return resolve(__dirname, '.', dir);
