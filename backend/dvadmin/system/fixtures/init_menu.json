@@ -1459,5 +1459,46 @@
     ],
     "menu_button": [],
     "menu_field": []
+  },
+  {
+    "name": "Knowledge Base",
+    "icon": "iconfont icon-knowledge",
+    "sort": 10,
+    "is_link": false,
+    "is_catalog": true,
+    "web_path": "/knowledge_base",
+    "component": "",
+    "component_name": "knowledge_base",
+    "status": true,
+    "cache": false,
+    "visible": true,
+    "children": [
+      {
+        "name": "KB Portal",
+        "icon": "iconfont icon-menu",
+        "sort": 1,
+        "is_link": false,
+        "is_catalog": false,
+        "web_path": "/knowledge_base/portal",
+        "component": "knowledge_base/portal/index",
+        "component_name": "knowledge_base/portal/index",
+        "status": true,
+        "cache": false,
+        "visible": true
+      },
+      {
+        "name": "KB Dashboard",
+        "icon": "iconfont icon-menu",
+        "sort": 2,
+        "is_link": false,
+        "is_catalog": false,
+        "web_path": "/knowledge_base/dashboard",
+        "component": "knowledge_base/dashboard/index",
+        "component_name": "knowledge_base/dashboard/index",
+        "status": true,
+        "cache": false,
+        "visible": false
+      }
+    ]
   }
 ]

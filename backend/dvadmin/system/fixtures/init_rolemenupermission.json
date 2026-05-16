@@ -1,12 +1,27 @@
 [
-    {
-        "role__key": "admin",
-        "menu__web_path": "/system",
-        "menu__component_name": ""
-    },
-    {
-        "role__key": "admin",
-        "menu__web_path": "/menu",
-        "menu__component_name": "menu"
-    }
+  {
+    "role__key": "admin",
+    "menu__web_path": "/system",
+    "menu__component_name": ""
+  },
+  {
+    "role__key": "admin",
+    "menu__web_path": "/menu",
+    "menu__component_name": "menu"
+  },
+  {
+    "role__key": "admin",
+    "menu__web_path": "/knowledge_base",
+    "menu__component_name": "knowledge_base"
+  },
+  {
+    "role__key": "admin",
+    "menu__web_path": "/knowledge_base/portal",
+    "menu__component_name": "knowledge_base/portal/index"
+  },
+  {
+    "role__key": "admin",
+    "menu__web_path": "/knowledge_base/dashboard",
+    "menu__component_name": "knowledge_base/dashboard/index"
+  }
 ]

@@ -150,7 +150,18 @@ docker-compose restart
 docker-compose up -d --build
 ~~~
 
-## Demo screenshot✅
+### Frontend local development (Hot Reloading)
+
+If you want to develop the frontend with hot-reloading (Vite) while using the backend/database from Docker:
+1. Start the backend infrastructure: `docker-compose up -d dvadmin3-django dvadmin3-postgres dvadmin3-redis`
+2. Enter the frontend directory: `cd web`
+3. Install dependencies: `npm install`
+4. Start the development server: `npm run dev`
+5. The local dev server usually runs on http://localhost:8080 and proxies requests to the backend.
+
+> **Developer Note on Routing:** The frontend uses backend-driven routing by default to build its dynamic menu. For a component like `web/src/views/knowledge_base/portal/index.vue` to show up, the backend menu's `component_name` field matches the Vite glob loader path convention (e.g., `"knowledge_base/portal/index"`). Update `backend/dvadmin/system/fixtures/init_menu.json` and initialize it so the route is served by `/api/system/menu/web_router/`.
+
+## Demo screenshot✔
 
 ![image-01](https://foruda.gitee.com/images/1701348994587355489/1bc749e7_5074988.png)
 
