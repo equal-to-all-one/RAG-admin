@@ -1,6 +1,12 @@
-from rest_framework import viewsets
-from application.knowledge_base.models import KnowledgeBase
-from application.knowledge_base.serializers import KnowledgeBaseSerializer
+import os
+from rest_framework import viewsets, status
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from django.conf import settings
+from application.knowledge_base.models import KnowledgeBase, Document, DocumentVersion, IngestJob, Chunk
+from application.knowledge_base.serializers import (
+    KnowledgeBaseSerializer, DocumentSerializer, IngestJobSerializer, DocumentVersionSerializer
+)
 from dvadmin.utils.viewset import CustomModelViewSet
 
 class KnowledgeBaseViewSet(CustomModelViewSet):
@@ -13,3 +19,116 @@ class KnowledgeBaseViewSet(CustomModelViewSet):
     update_serializer_class = KnowledgeBaseSerializer
     filter_fields = ['name', 'status']
     search_fields = ['name']
+
+class DocumentViewSet(CustomModelViewSet):
+    """
+    文档管理
+    """
+    queryset = Document.objects.all()
+    serializer_class = DocumentSerializer
+    create_serializer_class = DocumentSerializer
+    update_serializer_class = DocumentSerializer
+    filter_fields = ['knowledge_base', 'status', 'file_name']
+    search_fields = ['file_name']
+
+    def destroy(self, request, *args, **kwargs):
+        """
+        级联删除：删除 Document 时，同时删除 IngestJob、Chunk 等。
+        在 Django ORM 的 on_delete=models.CASCADE 约束下数据库层面会级联，
+        但如果是 CustomModelViewSet (或者 SoftDelete)，需要确保相关记录被逻辑/物理删除。
+        """
+        instance = self.get_object()
+        # 清理关联的任务和文本块 (在 ORM CASCADE 下是自动的，但如果是物理文件需要主动清理)
+        # TODO: 主动清理物理文件
+        if instance.file_path and os.path.exists(instance.file_path):
+            os.remove(instance.file_path)
+            
+        versions = DocumentVersion.objects.filter(document=instance)
+        for version in versions:
+            if version.file_path and os.path.exists(version.file_path):
+                os.remove(version.file_path)
+                
+        return super().destroy(request, *args, **kwargs)
+
+    @action(detail=False, methods=['post'])
+    def upload(self, request):
+        """
+        文档上传
+        """
+        file = request.FILES.get('file')
+        kb_id = request.data.get('knowledge_base_id')
+        
+        if not file:
+            return Response({"detail": "No file uploaded."}, status=status.HTTP_400_BAD_REQUEST)
+            
+        if not kb_id:
+            return Response({"detail": "knowledge_base_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+            
+        # 大小检验 (50 MB)
+        if file.size > 50 * 1024 * 1024:
+            return Response({"detail": "File size exceeds 50MB limit."}, status=status.HTTP_400_BAD_REQUEST)
+            
+        # 扩展名检验 (PDF, DOCX, Markdown, TXT)
+        allowed_extensions = ['.pdf', '.docx', '.md', '.txt']
+        ext = os.path.splitext(file.name)[1].lower()
+        if ext not in allowed_extensions:
+            return Response({"detail": f"File extension {ext} not allowed. Please upload PDF, DOCX, MD, or TXT files."}, status=status.HTTP_400_BAD_REQUEST)
+            
+        # 获取 knowledge_base
+        try:
+            kb = KnowledgeBase.objects.get(id=kb_id)
+        except KnowledgeBase.DoesNotExist:
+            return Response({"detail": "Invalid knowledge base ID."}, status=status.HTTP_400_BAD_REQUEST)
+            
+        # 保存文件
+        upload_dir = os.path.join(settings.MEDIA_ROOT, 'knowledge_base', str(kb_id))
+        os.makedirs(upload_dir, exist_ok=True)
+        file_path = os.path.join(upload_dir, file.name)
+        
+        with open(file_path, 'wb+') as destination:
+            for chunk in file.chunks():
+                destination.write(chunk)
+                
+        # 数据库中保存记录
+        doc = Document.objects.create(
+            knowledge_base=kb,
+            file_name=file.name,
+            file_type=ext.lstrip('.'),
+            file_path=file_path,
+            status=1,  # e.g., 1 for uploaded/pending
+            creator=request.user
+        )
+        
+        doc_version = DocumentVersion.objects.create(
+            document=doc,
+            version_no="1.0",
+            version_desc="Initial upload",
+            file_path=file_path,
+            creator=request.user
+        )
+        
+        ingest_job = IngestJob.objects.create(
+            document=doc,
+            status='pending',
+            creator=request.user
+        )
+        
+        return Response(DocumentSerializer(doc).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['get'])
+    def status(self, request, pk=None):
+        """
+        获取当前文档的任务处理状态
+        """
+        instance = self.get_object()
+        jobs = IngestJob.objects.filter(document=instance).order_by('-create_datetime')
+        return Response(IngestJobSerializer(jobs, many=True).data)
+
+    @action(detail=True, methods=['get'])
+    def versions(self, request, pk=None):
+        """
+        获取文档历史版本列表
+        """
+        instance = self.get_object()
+        versions = DocumentVersion.objects.filter(document=instance).order_by('-create_datetime')
+        return Response(DocumentVersionSerializer(versions, many=True).data)
