@@ -1,77 +1,535 @@
 <template>
-  <div class="knowledge-base-dashboard" style="padding: 20px;">
-    <!-- Dashboard Header -->
-    <div class="dashboard-header" style="margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between;">
-      <div style="display: flex; align-items: center;">
-        <el-button icon="Back" @click="goBack" style="margin-right: 15px;" circle></el-button>
-        <div>
-          <h2 style="margin: 0;">Knowledge Base Workspace</h2>
-          <span style="color: #909399; font-size: 14px;" v-if="kbId">ID: {{ kbId }}</span>
-        </div>
-      </div>
-      <div>
-        <el-tag type="primary">Active</el-tag>
-      </div>
-    </div>
+	<div class="knowledge-base-dashboard">
+		<div class="dashboard-header">
+			<div class="header-main">
+				<el-button icon="Back" circle @click="goBack" />
+				<div>
+					<h2>Knowledge Base Workspace</h2>
+					<span v-if="kbId" class="muted">ID: {{ kbId }}</span>
+				</div>
+			</div>
+			<el-tag type="primary">Active</el-tag>
+		</div>
 
-    <!-- Workspace Tabs -->
-    <el-card shadow="never" class="workspace-card">
-      <el-tabs v-model="activeTab" class="demo-tabs" @tab-click="handleTabClick">
-        <el-tab-pane label="Documents" name="documents">
-          <div style="padding: 40px; text-align: center; color: #909399;">
-            <h3>Document Management</h3>
-            <p>Fast-CRUD table for managing files in this Knowledge Base will go here.</p>
-            <el-button type="primary" disabled>Upload Document</el-button>
-          </div>
-        </el-tab-pane>
-        <el-tab-pane label="Q&A Pairs" name="qa">
-          <div style="padding: 40px; text-align: center; color: #909399;">
-            <h3>Q&A Pair Management</h3>
-            <p>Manage question-answer datasets here.</p>
-          </div>
-        </el-tab-pane>
-        <el-tab-pane label="Settings" name="settings">
-          <div style="padding: 20px;">
-            <h3>Configuration</h3>
-            <p style="color: #606266;">Update embedding models, chat settings, or metadata.</p>
-          </div>
-        </el-tab-pane>
-      </el-tabs>
-    </el-card>
+		<el-card shadow="never" class="workspace-card">
+			<el-tabs v-model="activeTab">
+				<el-tab-pane label="Documents" name="documents">
+					<div class="document-toolbar">
+						<div class="filters">
+							<el-input
+								v-model="searchForm.file_name"
+								clearable
+								placeholder="Search file name"
+								class="search-input"
+								@clear="fetchDocuments"
+								@keyup.enter="fetchDocuments"
+							/>
+							<el-select v-model="searchForm.status" clearable placeholder="Status" class="status-select" @change="fetchDocuments">
+								<el-option label="Uploaded" :value="1" />
+								<el-option label="Disabled" :value="0" />
+							</el-select>
+							<el-button icon="Search" @click="fetchDocuments">Search</el-button>
+							<el-button icon="Refresh" @click="refreshAll">Refresh</el-button>
+						</div>
 
-  </div>
+						<el-upload
+							accept=".pdf,.docx,.md,.txt"
+							:before-upload="beforeUpload"
+							:http-request="uploadDocument"
+							:show-file-list="false"
+							:disabled="uploading || !kbId"
+						>
+							<el-button type="primary" icon="UploadFilled" :loading="uploading" :disabled="!kbId">
+								Upload Document
+							</el-button>
+						</el-upload>
+					</div>
+
+					<el-alert
+						v-if="!kbId"
+						title="Open this workspace from a knowledge base card before uploading documents."
+						type="warning"
+						show-icon
+						:closable="false"
+						class="workspace-alert"
+					/>
+
+					<el-table v-loading="loading" :data="documents" border class="document-table" empty-text="No documents found">
+						<el-table-column type="index" label="#" width="60" />
+						<el-table-column prop="file_name" label="File Name" min-width="220" show-overflow-tooltip />
+						<el-table-column prop="file_type" label="Type" width="100">
+							<template #default="{ row }">
+								<el-tag size="small" type="info">{{ row.file_type || '-' }}</el-tag>
+							</template>
+						</el-table-column>
+						<el-table-column prop="status" label="Document Status" width="150">
+							<template #default="{ row }">
+								<el-tag :type="documentStatusMeta(row.status).type">{{ documentStatusMeta(row.status).label }}</el-tag>
+							</template>
+						</el-table-column>
+						<el-table-column prop="create_datetime" label="Created At" width="180" show-overflow-tooltip />
+						<el-table-column label="Ingest Job" min-width="190">
+							<template #default="{ row }">
+								<div v-if="latestJobs[row.id]" class="job-cell">
+									<el-tag :type="jobStatusMeta(latestJobs[row.id].status).type" size="small">
+										{{ jobStatusMeta(latestJobs[row.id].status).label }}
+									</el-tag>
+									<span v-if="latestJobs[row.id].error_message" class="error-text">
+										{{ latestJobs[row.id].error_message }}
+									</span>
+								</div>
+								<el-button v-else link type="primary" @click="openStatus(row)">Load status</el-button>
+							</template>
+						</el-table-column>
+						<el-table-column label="Actions" width="260" fixed="right">
+							<template #default="{ row }">
+								<el-button link type="primary" @click="openStatus(row)">Status</el-button>
+								<el-button link type="primary" @click="openVersions(row)">Versions</el-button>
+								<el-popconfirm title="Delete this document?" @confirm="deleteDocument(row)">
+									<template #reference>
+										<el-button link type="danger">Delete</el-button>
+									</template>
+								</el-popconfirm>
+							</template>
+						</el-table-column>
+					</el-table>
+
+					<div class="pagination-row">
+						<el-pagination
+							background
+							layout="total, sizes, prev, pager, next"
+							:total="pagination.total"
+							:current-page="pagination.page"
+							:page-size="pagination.limit"
+							:page-sizes="[10, 20, 50, 100]"
+							@current-change="handlePageChange"
+							@size-change="handleSizeChange"
+						/>
+					</div>
+				</el-tab-pane>
+
+				<el-tab-pane label="Q&A Pairs" name="qa">
+					<div class="placeholder-panel">
+						<h3>Q&A Pair Management</h3>
+						<p>Manage question-answer datasets here.</p>
+					</div>
+				</el-tab-pane>
+				<el-tab-pane label="Settings" name="settings">
+					<div class="placeholder-panel">
+						<h3>Configuration</h3>
+						<p>Update embedding models, chat settings, or metadata.</p>
+					</div>
+				</el-tab-pane>
+			</el-tabs>
+		</el-card>
+
+		<el-drawer v-model="statusDrawer.visible" title="Document Status" size="520px">
+			<div v-loading="statusDrawer.loading">
+				<el-empty v-if="!statusDrawer.jobs.length" description="No ingest jobs found" />
+				<el-timeline v-else>
+					<el-timeline-item
+						v-for="job in statusDrawer.jobs"
+						:key="job.id"
+						:timestamp="job.create_datetime || job.started_at"
+						:type="jobStatusMeta(job.status).timelineType"
+					>
+						<div class="drawer-item-title">
+							<el-tag :type="jobStatusMeta(job.status).type" size="small">{{ jobStatusMeta(job.status).label }}</el-tag>
+							<span>Job #{{ job.id }}</span>
+						</div>
+						<div class="drawer-meta">
+							<div>Started: {{ job.started_at || '-' }}</div>
+							<div>Finished: {{ job.finished_at || '-' }}</div>
+							<div v-if="job.error_message" class="error-text">{{ job.error_message }}</div>
+						</div>
+					</el-timeline-item>
+				</el-timeline>
+			</div>
+		</el-drawer>
+
+		<el-drawer v-model="versionsDrawer.visible" title="Document Versions" size="560px">
+			<el-table v-loading="versionsDrawer.loading" :data="versionsDrawer.versions" border empty-text="No versions found">
+				<el-table-column prop="version_no" label="Version" width="110" />
+				<el-table-column prop="version_desc" label="Description" min-width="160" show-overflow-tooltip />
+				<el-table-column prop="file_path" label="File Path" min-width="220" show-overflow-tooltip />
+				<el-table-column prop="create_datetime" label="Created At" width="180" show-overflow-tooltip />
+			</el-table>
+		</el-drawer>
+	</div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { ElMessage } from 'element-plus';
+import type { UploadProps, UploadRequestOptions } from 'element-plus';
+import { DeleteDocument, GetDocumentStatus, GetDocumentVersions, GetDocuments, UploadDocument } from './api';
+
+interface DocumentRow {
+	id: string | number;
+	file_name: string;
+	file_type: string;
+	status: number;
+	create_datetime?: string;
+}
+
+interface IngestJob {
+	id: string | number;
+	status: string;
+	started_at?: string;
+	finished_at?: string;
+	error_message?: string;
+	create_datetime?: string;
+}
+
+interface DocumentVersion {
+	id: string | number;
+	version_no: string;
+	version_desc?: string;
+	file_path?: string;
+	create_datetime?: string;
+}
 
 const route = useRoute();
 const router = useRouter();
 
-const kbId = ref<string | number>('');
+const kbId = computed(() => {
+	return (route.query.id || route.params.id || '') as string | number;
+});
 const activeTab = ref('documents');
+const loading = ref(false);
+const uploading = ref(false);
+const documents = ref<DocumentRow[]>([]);
+const latestJobs = reactive<Record<string | number, IngestJob>>({});
 
-onMounted(() => {
-  // Grab ID from query (or params if routed dynamically using ID in path)
-  if (route.query.id) {
-    kbId.value = route.query.id as string;
-  } else if (route.params.id) {
-    kbId.value = route.params.id as string;
-  }
+const searchForm = reactive({
+	file_name: '',
+	status: '',
 });
 
-const handleTabClick = (tab: any, event: Event) => {
-  console.log('Switched to tab:', tab.props.name);
+const pagination = reactive({
+	page: 1,
+	limit: 10,
+	total: 0,
+});
+
+const statusDrawer = reactive({
+	visible: false,
+	loading: false,
+	document: null as DocumentRow | null,
+	jobs: [] as IngestJob[],
+});
+
+const versionsDrawer = reactive({
+	visible: false,
+	loading: false,
+	document: null as DocumentRow | null,
+	versions: [] as DocumentVersion[],
+});
+
+// dvadmin paginated endpoints return metadata beside `data`; keep the table state in one shape.
+const normalizeListResponse = (res: any) => {
+	return {
+		data: res?.data || [],
+		total: Number(res?.total || 0),
+		page: Number(res?.page || pagination.page),
+		limit: Number(res?.limit || pagination.limit),
+	};
+};
+
+// Detail actions currently return plain arrays in `data`, but this fallback keeps drawers tolerant.
+const normalizeArrayResponse = (res: any) => {
+	return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+};
+
+const fetchDocuments = async () => {
+	if (!kbId.value) {
+		documents.value = [];
+		pagination.total = 0;
+		return;
+	}
+
+	loading.value = true;
+	try {
+		const res = await GetDocuments({
+			page: pagination.page,
+			limit: pagination.limit,
+			knowledge_base: kbId.value,
+			file_name: searchForm.file_name,
+			status: searchForm.status,
+		});
+		const normalized = normalizeListResponse(res);
+		documents.value = normalized.data;
+		pagination.total = normalized.total;
+		pagination.page = normalized.page;
+		pagination.limit = normalized.limit;
+		await loadLatestStatuses();
+	} catch (error) {
+		console.error('Failed to load documents:', error);
+		ElMessage.error('Failed to load documents');
+	} finally {
+		loading.value = false;
+	}
+};
+
+const loadLatestStatuses = async () => {
+	await Promise.all(
+		documents.value.map(async (doc) => {
+			try {
+				const res = await GetDocumentStatus(doc.id);
+				const jobs = normalizeArrayResponse(res);
+				if (jobs.length) {
+					// The backend orders newest jobs first, so the first job summarizes current ingest state.
+					latestJobs[doc.id] = jobs[0];
+				}
+			} catch (error) {
+				console.error('Failed to load document status:', error);
+			}
+		})
+	);
+};
+
+const beforeUpload: UploadProps['beforeUpload'] = (file) => {
+	// Mirror backend upload rules so invalid files fail before network transfer.
+	const allowed = ['pdf', 'docx', 'md', 'txt'];
+	const ext = file.name.split('.').pop()?.toLowerCase();
+	if (!ext || !allowed.includes(ext)) {
+		ElMessage.error('Only PDF, DOCX, Markdown, and TXT files are supported');
+		return false;
+	}
+	if (file.size > 50 * 1024 * 1024) {
+		ElMessage.error('File size cannot exceed 50MB');
+		return false;
+	}
+	return true;
+};
+
+const uploadDocument = async (options: UploadRequestOptions) => {
+	if (!kbId.value) {
+		ElMessage.warning('Select a knowledge base before uploading');
+		return;
+	}
+
+	uploading.value = true;
+	try {
+		const formData = new FormData();
+		formData.append('file', options.file);
+		// The upload endpoint creates Document, DocumentVersion, and IngestJob for this knowledge base.
+		formData.append('knowledge_base_id', String(kbId.value));
+		await UploadDocument(formData);
+		ElMessage.success('Upload created. Parsing will continue in the background.');
+		pagination.page = 1;
+		await fetchDocuments();
+		options.onSuccess?.({}, options.file);
+	} catch (error) {
+		console.error('Upload failed:', error);
+		ElMessage.error('Upload failed');
+		options.onError?.(error as Error);
+	} finally {
+		uploading.value = false;
+	}
+};
+
+const openStatus = async (row: DocumentRow) => {
+	statusDrawer.visible = true;
+	statusDrawer.loading = true;
+	statusDrawer.document = row;
+	statusDrawer.jobs = [];
+	try {
+		const res = await GetDocumentStatus(row.id);
+		const jobs = normalizeArrayResponse(res);
+		statusDrawer.jobs = jobs;
+		if (jobs.length) {
+			latestJobs[row.id] = jobs[0];
+		}
+	} catch (error) {
+		console.error('Failed to load document status:', error);
+		ElMessage.error('Failed to load document status');
+	} finally {
+		statusDrawer.loading = false;
+	}
+};
+
+const openVersions = async (row: DocumentRow) => {
+	versionsDrawer.visible = true;
+	versionsDrawer.loading = true;
+	versionsDrawer.document = row;
+	versionsDrawer.versions = [];
+	try {
+		const res = await GetDocumentVersions(row.id);
+		versionsDrawer.versions = normalizeArrayResponse(res);
+	} catch (error) {
+		console.error('Failed to load document versions:', error);
+		ElMessage.error('Failed to load document versions');
+	} finally {
+		versionsDrawer.loading = false;
+	}
+};
+
+const deleteDocument = async (row: DocumentRow) => {
+	try {
+		await DeleteDocument(row.id);
+		ElMessage.success('Deleted successfully');
+		await fetchDocuments();
+	} catch (error) {
+		console.error('Delete failed:', error);
+		ElMessage.error('Delete failed');
+	}
+};
+
+const handlePageChange = (page: number) => {
+	pagination.page = page;
+	fetchDocuments();
+};
+
+const handleSizeChange = (limit: number) => {
+	pagination.limit = limit;
+	pagination.page = 1;
+	fetchDocuments();
+};
+
+const refreshAll = () => {
+	fetchDocuments();
+};
+
+const documentStatusMeta = (status: number) => {
+	if (status === 1) return { label: 'Uploaded', type: 'success' };
+	if (status === 0) return { label: 'Disabled', type: 'danger' };
+	return { label: 'Unknown', type: 'info' };
+};
+
+const jobStatusMeta = (status: string) => {
+	const meta: Record<string, { label: string; type: string; timelineType: string }> = {
+		pending: { label: 'Pending', type: 'info', timelineType: 'info' },
+		processing: { label: 'Processing', type: 'warning', timelineType: 'warning' },
+		completed: { label: 'Completed', type: 'success', timelineType: 'success' },
+		failed: { label: 'Failed', type: 'danger', timelineType: 'danger' },
+	};
+	return meta[status] || { label: status || 'Unknown', type: 'info', timelineType: 'info' };
 };
 
 const goBack = () => {
-  router.push('/knowledge_base/portal');
+	router.push('/knowledge_base/portal');
 };
+
+onMounted(() => {
+	fetchDocuments();
+});
 </script>
 
 <style scoped>
+.knowledge-base-dashboard {
+	padding: 20px;
+}
+
+.dashboard-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: 20px;
+}
+
+.header-main {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+}
+
+.header-main h2 {
+	margin: 0;
+	font-size: 22px;
+	font-weight: 600;
+}
+
+.muted {
+	color: #909399;
+	font-size: 14px;
+}
+
 .workspace-card {
-  min-height: 500px;
+	min-height: 560px;
+}
+
+.document-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	margin-bottom: 16px;
+}
+
+.filters {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+
+.search-input {
+	width: 260px;
+}
+
+.status-select {
+	width: 140px;
+}
+
+.workspace-alert {
+	margin-bottom: 16px;
+}
+
+.document-table {
+	width: 100%;
+}
+
+.job-cell {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.error-text {
+	color: #f56c6c;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.pagination-row {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: 16px;
+}
+
+.placeholder-panel {
+	padding: 40px;
+	text-align: center;
+	color: #909399;
+}
+
+.drawer-item-title {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.drawer-meta {
+	color: #606266;
+	line-height: 1.8;
+}
+
+@media (max-width: 768px) {
+	.dashboard-header,
+	.document-toolbar {
+		align-items: stretch;
+		flex-direction: column;
+	}
+
+	.filters,
+	.search-input,
+	.status-select {
+		width: 100%;
+	}
 }
 </style>

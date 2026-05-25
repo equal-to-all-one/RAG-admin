@@ -1,0 +1,31 @@
+## Purpose
+Define frontend dashboard behavior for managing documents inside a selected knowledge base.
+
+## Requirements
+
+### Requirement: Knowledge Base Document Dashboard
+The system SHALL provide a document management interface inside the knowledge-base dashboard for a selected knowledge base.
+
+#### Scenario: Listing dashboard documents
+- **WHEN** a knowledge-base administrator opens the dashboard with a knowledge-base ID
+- **THEN** the Documents tab lists documents from `/api/documents/` filtered by that knowledge base.
+
+#### Scenario: Uploading a document
+- **WHEN** the administrator uploads a `.pdf`, `.docx`, `.md`, or `.txt` file under 50MB
+- **THEN** the frontend sends `POST /api/documents/upload/` with the file and `knowledge_base_id`.
+
+#### Scenario: Rejecting unsupported uploads
+- **WHEN** the administrator selects an unsupported extension or a file over 50MB
+- **THEN** the frontend rejects the upload before sending it to the backend.
+
+#### Scenario: Deleting a document
+- **WHEN** the administrator confirms deletion for a document row
+- **THEN** the frontend sends `DELETE /api/documents/{id}/` and refreshes the list after success.
+
+#### Scenario: Inspecting processing status
+- **WHEN** the administrator opens status for a document
+- **THEN** the frontend fetches `/api/documents/{id}/status/` and displays related ingest jobs.
+
+#### Scenario: Inspecting versions
+- **WHEN** the administrator opens versions for a document
+- **THEN** the frontend fetches `/api/documents/{id}/versions/` and displays related document versions.
