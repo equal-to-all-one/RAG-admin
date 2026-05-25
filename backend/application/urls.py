@@ -101,8 +101,9 @@ urlpatterns = (
                 name="schema-redoc",
             ),
             path("api/system/", include("dvadmin.system.urls")),
-            # knowledge_base
+            # knowledge base and documents
             path("api/knowledge_base/", include("application.knowledge_base.urls")),
+            path("api/documents/", include("application.knowledge_base.document_urls")),
             path("api/login/", LoginView.as_view(), name="token_obtain_pair"),
             path("api/logout/", LogoutView.as_view(), name="token_obtain_pair"),
             path("token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
