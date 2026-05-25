@@ -7,6 +7,7 @@ from application.knowledge_base.models import KnowledgeBase, Document, DocumentV
 from application.knowledge_base.serializers import (
     KnowledgeBaseSerializer, DocumentSerializer, IngestJobSerializer, DocumentVersionSerializer
 )
+from application.knowledge_base.tasks import process_document_async
 from dvadmin.utils.viewset import CustomModelViewSet
 
 class KnowledgeBaseViewSet(CustomModelViewSet):
@@ -110,8 +111,12 @@ class DocumentViewSet(CustomModelViewSet):
         ingest_job = IngestJob.objects.create(
             document=doc,
             status='pending',
-            creator=request.user
+            creator=request.user,
+            dept_belong_id=getattr(request.user, 'dept_id', None)
         )
+        
+        # Trigger celery async task
+        process_document_async.delay(ingest_job.id)
         
         return Response(DocumentSerializer(doc).data, status=status.HTTP_201_CREATED)
 

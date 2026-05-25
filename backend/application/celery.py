@@ -18,6 +18,7 @@ else:
 
     app = Celery(f"application")
 app.config_from_object('django.conf:settings', namespace='CELERY')
+app.conf.worker_prefetch_multiplier = 1
 app.autodiscover_tasks(lambda: settings.INSTALLED_APPS)
 platforms.C_FORCE_ROOT = True
 
