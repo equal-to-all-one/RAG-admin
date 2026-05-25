@@ -6,6 +6,7 @@ venv
 .history/
 .vscode/
 .claude/
+.codex/
 
 # Node/Vue files
 node_modules/
