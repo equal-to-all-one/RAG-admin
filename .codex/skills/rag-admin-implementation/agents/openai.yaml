@@ -1,0 +1,4 @@
+interface:
+  display_name: "RAG Admin Implementation"
+  short_description: "Implement RAG admin features using local project patterns."
+  default_prompt: "Use the RAG admin implementation workflow to make a scoped feature change and verify it."

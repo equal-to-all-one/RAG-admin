@@ -1,0 +1,4 @@
+interface:
+  display_name: "RAG Admin Orientation"
+  short_description: "Recover project context and plan RAG admin work."
+  default_prompt: "Read the RAG admin project context, summarize the current state, and guide the next implementation step."
