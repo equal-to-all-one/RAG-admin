@@ -1,5 +1,4 @@
 import re
-import fitz  # PyMuPDF
 import pdfplumber
 import docx
 
@@ -92,6 +91,10 @@ def extract_from_pdf(file_path: str, progress_callback=None):
     paragraphs = []
     
     try:
+        # Import PyMuPDF lazily: some Docker base images cannot load its native library.
+        # When that happens, pdfplumber below still gives us a working PDF text path.
+        import fitz  # PyMuPDF
+
         doc = fitz.open(file_path)
         total_pages = len(doc)
         

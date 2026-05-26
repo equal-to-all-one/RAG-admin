@@ -1,13 +1,13 @@
 import os
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
-from rest_framework.response import Response
 from django.conf import settings
 from application.knowledge_base.models import KnowledgeBase, Document, DocumentVersion, IngestJob, Chunk
 from application.knowledge_base.serializers import (
     KnowledgeBaseSerializer, DocumentSerializer, IngestJobSerializer, DocumentVersionSerializer
 )
 from application.knowledge_base.tasks import process_document_async
+from dvadmin.utils.json_response import DetailResponse, ErrorResponse
 from dvadmin.utils.viewset import CustomModelViewSet
 
 class KnowledgeBaseViewSet(CustomModelViewSet):
@@ -60,26 +60,29 @@ class DocumentViewSet(CustomModelViewSet):
         kb_id = request.data.get('knowledge_base_id')
         
         if not file:
-            return Response({"detail": "No file uploaded."}, status=status.HTTP_400_BAD_REQUEST)
+            return ErrorResponse(msg="No file uploaded.", status=status.HTTP_400_BAD_REQUEST)
             
         if not kb_id:
-            return Response({"detail": "knowledge_base_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+            return ErrorResponse(msg="knowledge_base_id is required.", status=status.HTTP_400_BAD_REQUEST)
             
         # 大小检验 (50 MB)
         if file.size > 50 * 1024 * 1024:
-            return Response({"detail": "File size exceeds 50MB limit."}, status=status.HTTP_400_BAD_REQUEST)
+            return ErrorResponse(msg="File size exceeds 50MB limit.", status=status.HTTP_400_BAD_REQUEST)
             
         # 扩展名检验 (PDF, DOCX, Markdown, TXT)
         allowed_extensions = ['.pdf', '.docx', '.md', '.txt']
         ext = os.path.splitext(file.name)[1].lower()
         if ext not in allowed_extensions:
-            return Response({"detail": f"File extension {ext} not allowed. Please upload PDF, DOCX, MD, or TXT files."}, status=status.HTTP_400_BAD_REQUEST)
+            return ErrorResponse(
+                msg=f"File extension {ext} not allowed. Please upload PDF, DOCX, MD, or TXT files.",
+                status=status.HTTP_400_BAD_REQUEST,
+            )
             
         # 获取 knowledge_base
         try:
             kb = KnowledgeBase.objects.get(id=kb_id)
         except KnowledgeBase.DoesNotExist:
-            return Response({"detail": "Invalid knowledge base ID."}, status=status.HTTP_400_BAD_REQUEST)
+            return ErrorResponse(msg="Invalid knowledge base ID.", status=status.HTTP_400_BAD_REQUEST)
             
         # 保存文件
         upload_dir = os.path.join(settings.MEDIA_ROOT, 'knowledge_base', str(kb_id))
@@ -115,10 +118,10 @@ class DocumentViewSet(CustomModelViewSet):
             dept_belong_id=getattr(request.user, 'dept_id', None)
         )
         
-        # Trigger celery async task
+        # Queue parsing after the upload transaction creates document, version, and job rows.
         process_document_async.delay(ingest_job.id)
         
-        return Response(DocumentSerializer(doc).data, status=status.HTTP_201_CREATED)
+        return DetailResponse(data=DocumentSerializer(doc).data, msg="Upload created", status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['get'])
     def status(self, request, pk=None):
@@ -127,7 +130,8 @@ class DocumentViewSet(CustomModelViewSet):
         """
         instance = self.get_object()
         jobs = IngestJob.objects.filter(document=instance).order_by('-create_datetime')
-        return Response(IngestJobSerializer(jobs, many=True).data)
+        # The dashboard reads the newest job first to show the current ingest state.
+        return DetailResponse(data=IngestJobSerializer(jobs, many=True).data)
 
     @action(detail=True, methods=['get'])
     def versions(self, request, pk=None):
@@ -136,4 +140,5 @@ class DocumentViewSet(CustomModelViewSet):
         """
         instance = self.get_object()
         versions = DocumentVersion.objects.filter(document=instance).order_by('-create_datetime')
-        return Response(DocumentVersionSerializer(versions, many=True).data)
+        # Versions are returned newest first so users can inspect the active upload history quickly.
+        return DetailResponse(data=DocumentVersionSerializer(versions, many=True).data)

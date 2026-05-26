@@ -36,7 +36,7 @@ def process_document_async(self, job_id):
     # Simple check if file_path is absolute, if not prepend mapping (this depends on upload view logic)
     # The design says it saves to MEDIA_ROOT. 
     file_path = document.file_path
-    if not os.path.isabs(file_path):
+    if not os.path.isabs(file_path) and not os.path.exists(file_path):
         file_path = os.path.join(settings.MEDIA_ROOT, file_path)
     
     try:

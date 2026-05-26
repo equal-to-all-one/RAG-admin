@@ -380,6 +380,8 @@ API_MODEL_MAP = {
 
 DJANGO_CELERY_BEAT_TZ_AWARE = False
 CELERY_TIMEZONE = "Asia/Shanghai"  # celery 时区问题
+CELERY_BROKER_URL = f"{REDIS_URL}/{CELERY_BROKER_DB}"
+CELERY_RESULT_BACKEND = f"{REDIS_URL}/{CELERY_BROKER_DB}"
 # 静态页面压缩
 STATICFILES_STORAGE = "whitenoise.storage.CompressedStaticFilesStorage"
 

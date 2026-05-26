@@ -2,6 +2,18 @@
 
 This document records the canonical API routes for the RAG knowledge-base module.
 
+All JSON responses use the dvadmin envelope:
+
+```json
+{
+  "code": 2000,
+  "data": {},
+  "msg": "success"
+}
+```
+
+List endpoints also include `page`, `limit`, and `total`. Error responses use the same envelope with a non-`2000` `code`.
+
 ## Knowledge Base
 
 `KnowledgeBaseViewSet` is mounted directly at `/api/knowledge_base/`.
@@ -30,6 +42,15 @@ This document records the canonical API routes for the RAG knowledge-base module
 | POST | `/api/documents/upload/` | Upload a file and create document/version/job records |
 | GET | `/api/documents/{id}/status/` | Retrieve ingest jobs for a document |
 | GET | `/api/documents/{id}/versions/` | Retrieve document versions |
+
+`POST /api/documents/upload/` accepts multipart form data with:
+
+| Field | Required | Notes |
+|---|---|---|
+| `knowledge_base_id` | Yes | Existing knowledge-base ID |
+| `file` | Yes | `.pdf`, `.docx`, `.md`, or `.txt`, max 50 MB |
+
+The upload action returns the created document in `data` and queues asynchronous parsing. Status and version actions return arrays in `data`, ordered newest first.
 
 ## Non-Canonical Routes
 
