@@ -109,6 +109,66 @@
 					</div>
 				</el-tab-pane>
 
+				<el-tab-pane label="Jobs" name="jobs">
+					<div class="document-toolbar">
+						<div class="filters">
+							<el-input
+								v-model="jobSearchForm.file_name"
+								clearable
+								placeholder="Search file name"
+								class="search-input"
+								@clear="fetchIngestJobs"
+								@keyup.enter="fetchIngestJobs"
+							/>
+							<el-select v-model="jobSearchForm.status" clearable placeholder="Job Status" class="status-select" @change="fetchIngestJobs">
+								<el-option label="Pending" value="pending" />
+								<el-option label="Processing" value="processing" />
+								<el-option label="Completed" value="completed" />
+								<el-option label="Failed" value="failed" />
+							</el-select>
+							<el-button icon="Search" @click="fetchIngestJobs">Search</el-button>
+							<el-button icon="Refresh" @click="refreshJobs">Refresh</el-button>
+							<el-tag v-if="isPollingJobList" type="warning" effect="plain">Auto-refreshing</el-tag>
+						</div>
+					</div>
+
+					<el-table v-loading="jobsLoading" :data="ingestJobs" border class="document-table" empty-text="No ingest jobs found">
+						<el-table-column type="index" label="#" width="60" />
+						<el-table-column prop="document_file_name" label="File Name" min-width="220" show-overflow-tooltip />
+						<el-table-column prop="document_file_type" label="Type" width="100">
+							<template #default="{ row }">
+								<el-tag size="small" type="info">{{ row.document_file_type || '-' }}</el-tag>
+							</template>
+						</el-table-column>
+						<el-table-column prop="status" label="Status" width="130">
+							<template #default="{ row }">
+								<el-tag :type="jobStatusMeta(row.status).type">{{ jobStatusMeta(row.status).label }}</el-tag>
+							</template>
+						</el-table-column>
+						<el-table-column prop="create_datetime" label="Created At" width="180" show-overflow-tooltip />
+						<el-table-column prop="started_at" label="Started At" width="180" show-overflow-tooltip />
+						<el-table-column prop="finished_at" label="Finished At" width="180" show-overflow-tooltip />
+						<el-table-column label="Error" min-width="220" show-overflow-tooltip>
+							<template #default="{ row }">
+								<span :class="{ 'error-text': row.error_message }">{{ row.error_message || '-' }}</span>
+							</template>
+						</el-table-column>
+					</el-table>
+
+					<div class="pagination-row">
+						<el-pagination
+							background
+							layout="total, sizes, prev, pager, next"
+							:total="jobPagination.total"
+							:current-page="jobPagination.page"
+							:page-size="jobPagination.limit"
+							:page-sizes="[10, 20, 50, 100]"
+							@current-change="handleJobPageChange"
+							@size-change="handleJobSizeChange"
+						/>
+					</div>
+				</el-tab-pane>
+
 				<el-tab-pane label="Q&A Pairs" name="qa">
 					<div class="placeholder-panel">
 						<h3>Q&A Pair Management</h3>
@@ -164,7 +224,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import type { UploadProps, UploadRequestOptions } from 'element-plus';
-import { DeleteDocument, GetDocumentStatus, GetDocumentVersions, GetDocuments, UploadDocument } from './api';
+import { DeleteDocument, GetDocumentStatus, GetDocumentVersions, GetDocuments, GetIngestJobs, UploadDocument } from './api';
 
 interface DocumentRow {
 	id: string | number;
@@ -176,6 +236,10 @@ interface DocumentRow {
 
 interface IngestJob {
 	id: string | number;
+	document?: string | number;
+	document_file_name?: string;
+	document_file_type?: string;
+	knowledge_base?: string | number;
 	status: string;
 	started_at?: string;
 	finished_at?: string;
@@ -199,18 +263,33 @@ const kbId = computed(() => {
 });
 const activeTab = ref('documents');
 const loading = ref(false);
+const jobsLoading = ref(false);
 const uploading = ref(false);
 const isPollingStatuses = ref(false);
+const isPollingJobList = ref(false);
 const documents = ref<DocumentRow[]>([]);
+const ingestJobs = ref<IngestJob[]>([]);
 const latestJobs = reactive<Record<string | number, IngestJob>>({});
 const statusPollTimer = ref<ReturnType<typeof window.setInterval> | null>(null);
+const jobPollTimer = ref<ReturnType<typeof window.setInterval> | null>(null);
 
 const searchForm = reactive({
 	file_name: '',
 	status: '',
 });
 
+const jobSearchForm = reactive({
+	file_name: '',
+	status: '',
+});
+
 const pagination = reactive({
+	page: 1,
+	limit: 10,
+	total: 0,
+});
+
+const jobPagination = reactive({
 	page: 1,
 	limit: 10,
 	total: 0,
@@ -253,6 +332,10 @@ const hasVisibleActiveJobs = () => {
 	return documents.value.some((doc) => isActiveJob(latestJobs[doc.id]));
 };
 
+const hasActiveJobListRows = () => {
+	return ingestJobs.value.some((job) => isActiveJob(job));
+};
+
 const pruneLatestJobs = () => {
 	const visibleIds = new Set(documents.value.map((doc) => String(doc.id)));
 	Object.keys(latestJobs).forEach((id) => {
@@ -270,6 +353,14 @@ const stopStatusPolling = () => {
 	isPollingStatuses.value = false;
 };
 
+const stopJobPolling = () => {
+	if (jobPollTimer.value) {
+		window.clearInterval(jobPollTimer.value);
+		jobPollTimer.value = null;
+	}
+	isPollingJobList.value = false;
+};
+
 const syncStatusPolling = () => {
 	if (!hasVisibleActiveJobs()) {
 		stopStatusPolling();
@@ -280,6 +371,19 @@ const syncStatusPolling = () => {
 	isPollingStatuses.value = true;
 	statusPollTimer.value = window.setInterval(() => {
 		refreshActiveStatuses();
+	}, 3000);
+};
+
+const syncJobPolling = () => {
+	if (activeTab.value !== 'jobs' || !hasActiveJobListRows()) {
+		stopJobPolling();
+		return;
+	}
+	if (jobPollTimer.value) return;
+
+	isPollingJobList.value = true;
+	jobPollTimer.value = window.setInterval(() => {
+		fetchIngestJobs({ silent: true });
 	}, 3000);
 };
 
@@ -312,6 +416,37 @@ const fetchDocuments = async () => {
 		ElMessage.error('Failed to load documents');
 	} finally {
 		loading.value = false;
+	}
+};
+
+const fetchIngestJobs = async (options: { silent?: boolean } = {}) => {
+	if (!kbId.value) {
+		ingestJobs.value = [];
+		jobPagination.total = 0;
+		stopJobPolling();
+		return;
+	}
+
+	if (!options.silent) jobsLoading.value = true;
+	try {
+		const res = await GetIngestJobs({
+			page: jobPagination.page,
+			limit: jobPagination.limit,
+			knowledge_base: kbId.value,
+			file_name: jobSearchForm.file_name,
+			status: jobSearchForm.status,
+		});
+		const normalized = normalizeListResponse(res);
+		ingestJobs.value = normalized.data;
+		jobPagination.total = normalized.total;
+		jobPagination.page = normalized.page;
+		jobPagination.limit = normalized.limit;
+		syncJobPolling();
+	} catch (error) {
+		console.error('Failed to load ingest jobs:', error);
+		ElMessage.error('Failed to load ingest jobs');
+	} finally {
+		if (!options.silent) jobsLoading.value = false;
 	}
 };
 
@@ -444,8 +579,23 @@ const handleSizeChange = (limit: number) => {
 	fetchDocuments();
 };
 
+const handleJobPageChange = (page: number) => {
+	jobPagination.page = page;
+	fetchIngestJobs();
+};
+
+const handleJobSizeChange = (limit: number) => {
+	jobPagination.limit = limit;
+	jobPagination.page = 1;
+	fetchIngestJobs();
+};
+
 const refreshAll = () => {
 	fetchDocuments();
+};
+
+const refreshJobs = () => {
+	fetchIngestJobs();
 };
 
 const documentStatusMeta = (status: number) => {
@@ -474,11 +624,24 @@ onMounted(() => {
 
 watch(kbId, () => {
 	stopStatusPolling();
+	stopJobPolling();
 	fetchDocuments();
+	if (activeTab.value === 'jobs') {
+		fetchIngestJobs();
+	}
+});
+
+watch(activeTab, (tab) => {
+	if (tab === 'jobs') {
+		fetchIngestJobs();
+	} else {
+		stopJobPolling();
+	}
 });
 
 onUnmounted(() => {
 	stopStatusPolling();
+	stopJobPolling();
 });
 </script>
 

@@ -142,3 +142,30 @@ class DocumentViewSet(CustomModelViewSet):
         versions = DocumentVersion.objects.filter(document=instance).order_by('-create_datetime')
         # Versions are returned newest first so users can inspect the active upload history quickly.
         return DetailResponse(data=DocumentVersionSerializer(versions, many=True).data)
+
+
+class IngestJobViewSet(CustomModelViewSet):
+    """
+    Ingestion job monitoring across documents and knowledge bases.
+    """
+    queryset = IngestJob.objects.select_related('document', 'document__knowledge_base').all()
+    serializer_class = IngestJobSerializer
+    filter_fields = ['status', 'document']
+    search_fields = ['document__file_name', 'error_message']
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        knowledge_base = self.request.query_params.get('knowledge_base')
+        file_name = self.request.query_params.get('file_name')
+        status_value = self.request.query_params.get('status')
+        document = self.request.query_params.get('document')
+
+        if knowledge_base:
+            queryset = queryset.filter(document__knowledge_base_id=knowledge_base)
+        if document:
+            queryset = queryset.filter(document_id=document)
+        if status_value:
+            queryset = queryset.filter(status=status_value)
+        if file_name:
+            queryset = queryset.filter(document__file_name__icontains=file_name)
+        return queryset.order_by('-create_datetime')

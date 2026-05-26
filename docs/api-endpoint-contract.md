@@ -52,6 +52,25 @@ List endpoints also include `page`, `limit`, and `total`. Error responses use th
 
 The upload action returns the created document in `data` and queues asynchronous parsing. Status and version actions return arrays in `data`, ordered newest first.
 
+## Ingest Jobs
+
+`IngestJobViewSet` is mounted directly at `/api/ingest_jobs/`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/ingest_jobs/` | List ingest jobs across documents |
+
+Supported query filters:
+
+| Field | Notes |
+|---|---|
+| `knowledge_base` | Return jobs whose documents belong to this knowledge-base ID |
+| `document` | Return jobs for one document ID |
+| `status` | Return jobs matching `pending`, `processing`, `completed`, or `failed` |
+| `file_name` | Return jobs whose related document file name contains this value |
+
+Rows include document context fields such as `document_file_name`, `document_file_type`, and `knowledge_base` in addition to the base ingest job fields.
+
 ## Non-Canonical Routes
 
 These old nested shapes are not the final contract and should not be used by frontend code:

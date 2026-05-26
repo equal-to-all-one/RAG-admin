@@ -18,6 +18,10 @@ class DocumentVersionSerializer(CustomModelSerializer):
         fields = '__all__'
 
 class IngestJobSerializer(CustomModelSerializer):
+    document_file_name = serializers.CharField(source='document.file_name', read_only=True)
+    document_file_type = serializers.CharField(source='document.file_type', read_only=True)
+    knowledge_base = serializers.IntegerField(source='document.knowledge_base_id', read_only=True)
+
     class Meta:
         model = IngestJob
         fields = '__all__'
