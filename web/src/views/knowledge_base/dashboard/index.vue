@@ -30,6 +30,7 @@
 							</el-select>
 							<el-button icon="Search" @click="fetchDocuments">Search</el-button>
 							<el-button icon="Refresh" @click="refreshAll">Refresh</el-button>
+							<el-tag v-if="isPollingStatuses" type="warning" effect="plain">Auto-refreshing</el-tag>
 						</div>
 
 						<el-upload
@@ -159,7 +160,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import type { UploadProps, UploadRequestOptions } from 'element-plus';
@@ -199,8 +200,10 @@ const kbId = computed(() => {
 const activeTab = ref('documents');
 const loading = ref(false);
 const uploading = ref(false);
+const isPollingStatuses = ref(false);
 const documents = ref<DocumentRow[]>([]);
 const latestJobs = reactive<Record<string | number, IngestJob>>({});
+const statusPollTimer = ref<ReturnType<typeof window.setInterval> | null>(null);
 
 const searchForm = reactive({
 	file_name: '',
@@ -242,10 +245,49 @@ const normalizeArrayResponse = (res: any) => {
 	return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
 };
 
+const isActiveJob = (job?: IngestJob) => {
+	return job?.status === 'pending' || job?.status === 'processing';
+};
+
+const hasVisibleActiveJobs = () => {
+	return documents.value.some((doc) => isActiveJob(latestJobs[doc.id]));
+};
+
+const pruneLatestJobs = () => {
+	const visibleIds = new Set(documents.value.map((doc) => String(doc.id)));
+	Object.keys(latestJobs).forEach((id) => {
+		if (!visibleIds.has(String(id))) {
+			delete latestJobs[id];
+		}
+	});
+};
+
+const stopStatusPolling = () => {
+	if (statusPollTimer.value) {
+		window.clearInterval(statusPollTimer.value);
+		statusPollTimer.value = null;
+	}
+	isPollingStatuses.value = false;
+};
+
+const syncStatusPolling = () => {
+	if (!hasVisibleActiveJobs()) {
+		stopStatusPolling();
+		return;
+	}
+	if (statusPollTimer.value) return;
+
+	isPollingStatuses.value = true;
+	statusPollTimer.value = window.setInterval(() => {
+		refreshActiveStatuses();
+	}, 3000);
+};
+
 const fetchDocuments = async () => {
 	if (!kbId.value) {
 		documents.value = [];
 		pagination.total = 0;
+		stopStatusPolling();
 		return;
 	}
 
@@ -260,6 +302,7 @@ const fetchDocuments = async () => {
 		});
 		const normalized = normalizeListResponse(res);
 		documents.value = normalized.data;
+		pruneLatestJobs();
 		pagination.total = normalized.total;
 		pagination.page = normalized.page;
 		pagination.limit = normalized.limit;
@@ -287,6 +330,15 @@ const loadLatestStatuses = async () => {
 			}
 		})
 	);
+	syncStatusPolling();
+};
+
+const refreshActiveStatuses = async () => {
+	await loadLatestStatuses();
+	if (statusDrawer.visible && statusDrawer.document) {
+		// Keep the open drawer synchronized with row-level polling for active ingest jobs.
+		await loadStatusDrawer(statusDrawer.document);
+	}
 };
 
 const beforeUpload: UploadProps['beforeUpload'] = (file) => {
@@ -335,6 +387,11 @@ const openStatus = async (row: DocumentRow) => {
 	statusDrawer.loading = true;
 	statusDrawer.document = row;
 	statusDrawer.jobs = [];
+	await loadStatusDrawer(row);
+	statusDrawer.loading = false;
+};
+
+const loadStatusDrawer = async (row: DocumentRow) => {
 	try {
 		const res = await GetDocumentStatus(row.id);
 		const jobs = normalizeArrayResponse(res);
@@ -342,11 +399,10 @@ const openStatus = async (row: DocumentRow) => {
 		if (jobs.length) {
 			latestJobs[row.id] = jobs[0];
 		}
+		syncStatusPolling();
 	} catch (error) {
 		console.error('Failed to load document status:', error);
 		ElMessage.error('Failed to load document status');
-	} finally {
-		statusDrawer.loading = false;
 	}
 };
 
@@ -414,6 +470,15 @@ const goBack = () => {
 
 onMounted(() => {
 	fetchDocuments();
+});
+
+watch(kbId, () => {
+	stopStatusPolling();
+	fetchDocuments();
+});
+
+onUnmounted(() => {
+	stopStatusPolling();
 });
 </script>
 
