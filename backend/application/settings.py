@@ -394,6 +394,18 @@ EMBEDDING_VECTOR_STORAGE_DIMENSION = int(os.environ.get("EMBEDDING_VECTOR_STORAG
 EMBEDDING_BATCH_SIZE = int(os.environ.get("EMBEDDING_BATCH_SIZE", "10"))
 EMBEDDING_TIMEOUT = int(os.environ.get("EMBEDDING_TIMEOUT", "30"))
 RETRIEVAL_TOP_K_MAX = int(os.environ.get("RETRIEVAL_TOP_K_MAX", "20"))
+CHAT_PROVIDER = os.environ.get("CHAT_PROVIDER", "fake")
+CHAT_API_BASE_URL = os.environ.get("CHAT_API_BASE_URL", "")
+CHAT_DASHSCOPE_BASE_URL = os.environ.get("CHAT_DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
+CHAT_API_KEY = os.environ.get("CHAT_API_KEY", "")
+CHAT_DASHSCOPE_API_KEY = os.environ.get(
+    "CHAT_DASHSCOPE_API_KEY",
+    os.environ.get("DASHSCOPE_API_KEY", os.environ.get("EMBEDDING_DASHSCOPE_API_KEY", "")),
+)
+CHAT_MODEL = os.environ.get("CHAT_MODEL", "qwen-plus")
+CHAT_TEMPERATURE = float(os.environ.get("CHAT_TEMPERATURE", "0.2"))
+CHAT_MAX_TOKENS = int(os.environ.get("CHAT_MAX_TOKENS", "1024"))
+CHAT_TIMEOUT = int(os.environ.get("CHAT_TIMEOUT", "60"))
 
 # 静态页面压缩
 STATICFILES_STORAGE = "whitenoise.storage.CompressedStaticFilesStorage"

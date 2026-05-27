@@ -2,10 +2,12 @@ import os
 from rest_framework import status, views
 from rest_framework.decorators import action
 from django.conf import settings
+from application.knowledge_base.chat import ChatAskError, ask_knowledge_base
 from application.knowledge_base.embeddings import EmbeddingError
 from application.knowledge_base.models import KnowledgeBase, Document, DocumentVersion, IngestJob, Chunk
 from application.knowledge_base.retrieval import search_knowledge_base_chunks
 from application.knowledge_base.serializers import (
+    ChatAskSerializer,
     KnowledgeBaseSerializer,
     DocumentSerializer,
     IngestJobSerializer,
@@ -200,3 +202,37 @@ class RetrievalSearchView(views.APIView):
             return ErrorResponse(msg=f"Retrieval search failed: {exc}", status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         return DetailResponse(data=[result.__dict__ for result in results])
+
+
+class ChatAskView(views.APIView):
+    """
+    Grounded Q&A over retrieved knowledge-base chunks.
+    """
+
+    def post(self, request):
+        serializer = ChatAskSerializer(data=request.data)
+        if not serializer.is_valid():
+            return ErrorResponse(data=serializer.errors, msg="Invalid chat request.", status=status.HTTP_400_BAD_REQUEST)
+
+        data = serializer.validated_data
+        try:
+            result = ask_knowledge_base(
+                user=request.user,
+                knowledge_base_id=data["knowledge_base_id"],
+                question=data["question"],
+                top_k=data["top_k"],
+                conversation_id=data.get("conversation_id"),
+            )
+        except (ChatAskError, EmbeddingError) as exc:
+            return ErrorResponse(
+                data={
+                    "conversation_id": getattr(exc, "conversation_id", None),
+                    "assistant_message_id": getattr(exc, "assistant_message_id", None),
+                },
+                msg=str(exc),
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        except Exception as exc:
+            return ErrorResponse(msg=f"Chat ask failed: {exc}", status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        return DetailResponse(data=result.__dict__)

@@ -101,3 +101,45 @@ class Chunk(CoreModel):
         verbose_name = "文本块"
         verbose_name_plural = verbose_name
         ordering = ("chunk_index",)
+
+
+class Conversation(CoreModel):
+    knowledge_base = models.ForeignKey(KnowledgeBase, on_delete=models.CASCADE, verbose_name="知识库", help_text="知识库")
+    title = models.CharField(max_length=255, verbose_name="标题", help_text="标题")
+    provider = models.CharField(max_length=50, null=True, blank=True, verbose_name="提供商", help_text="提供商")
+    model = models.CharField(max_length=255, null=True, blank=True, verbose_name="模型", help_text="模型")
+
+    class Meta:
+        db_table = "knowledge_base_conversation"
+        verbose_name = "对话"
+        verbose_name_plural = verbose_name
+        ordering = ("-update_datetime",)
+
+
+class Message(CoreModel):
+    ROLE_CHOICES = (
+        ("user", "User"),
+        ("assistant", "Assistant"),
+    )
+    STATUS_CHOICES = (
+        ("completed", "Completed"),
+        ("failed", "Failed"),
+    )
+
+    conversation = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name="messages", verbose_name="对话", help_text="对话")
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES, verbose_name="角色", help_text="角色")
+    content = models.TextField(verbose_name="内容", help_text="内容")
+    citations = models.JSONField(default=list, blank=True, verbose_name="引用", help_text="引用")
+    provider = models.CharField(max_length=50, null=True, blank=True, verbose_name="提供商", help_text="提供商")
+    model = models.CharField(max_length=255, null=True, blank=True, verbose_name="模型", help_text="模型")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="completed", verbose_name="状态", help_text="状态")
+    error_message = models.TextField(null=True, blank=True, verbose_name="错误信息", help_text="错误信息")
+    prompt_tokens = models.IntegerField(null=True, blank=True, verbose_name="提示词Token", help_text="提示词Token")
+    completion_tokens = models.IntegerField(null=True, blank=True, verbose_name="回答Token", help_text="回答Token")
+    total_tokens = models.IntegerField(null=True, blank=True, verbose_name="总Token", help_text="总Token")
+
+    class Meta:
+        db_table = "knowledge_base_message"
+        verbose_name = "消息"
+        verbose_name_plural = verbose_name
+        ordering = ("create_datetime",)

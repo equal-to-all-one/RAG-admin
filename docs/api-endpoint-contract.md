@@ -117,6 +117,45 @@ Response `data` is an array ordered from most relevant to least relevant. Each r
 
 Retrieval uses the configured embedding provider to embed the query and pgvector cosine ordering over `Chunk.embedding_vector`. Only chunks with `embedding_status=completed` and non-null vectors are eligible.
 
+## Chat Q&A
+
+`POST /api/chat/ask/` answers a question using retrieval results from one knowledge base.
+
+Recommended China-friendly provider configuration:
+
+| Variable | Purpose |
+|---|---|
+| `CHAT_PROVIDER=dashscope` | Use Alibaba Cloud Model Studio / DashScope Qwen |
+| `CHAT_DASHSCOPE_API_KEY` | DashScope API key; falls back to `DASHSCOPE_API_KEY` or `EMBEDDING_DASHSCOPE_API_KEY` |
+| `CHAT_DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1` | OpenAI-compatible DashScope endpoint |
+| `CHAT_MODEL=qwen-plus` | Initial recommended Qwen model |
+| `CHAT_TEMPERATURE=0.2` | Answer randomness |
+| `CHAT_MAX_TOKENS=1024` | Maximum answer tokens |
+| `CHAT_TIMEOUT=60` | Provider request timeout in seconds |
+
+Request JSON:
+
+| Field | Required | Notes |
+|---|---|---|
+| `knowledge_base_id` | Yes | Existing knowledge-base ID |
+| `question` | Yes | Non-empty user question |
+| `conversation_id` | No | Existing conversation in the same knowledge base |
+| `top_k` | No | Retrieval result count, default `5`, maximum `20` unless `RETRIEVAL_TOP_K_MAX` is changed |
+
+Response `data` includes:
+
+| Field | Notes |
+|---|---|
+| `conversation_id` | Conversation used or created for the request |
+| `user_message_id` | Stored user message ID |
+| `assistant_message_id` | Stored assistant message ID |
+| `answer` | Generated answer text |
+| `provider` | Configured chat provider |
+| `model` | Configured chat model |
+| `citations` | Retrieval source rows used as answer context |
+
+When no completed embeddings are available for the knowledge base, the endpoint returns a successful answer explaining that document context is insufficient and `citations: []`.
+
 ## Non-Canonical Routes
 
 These old nested shapes are not the final contract and should not be used by frontend code:

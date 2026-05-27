@@ -18,7 +18,8 @@ from application.knowledge_base.embeddings import (
     validate_storage_dimension,
     validate_embedding_dimensions,
 )
-from application.knowledge_base.models import Chunk, Document, DocumentVersion, IngestJob, KnowledgeBase
+from application.knowledge_base.chat_providers import ChatProviderError
+from application.knowledge_base.models import Chunk, Conversation, Document, DocumentVersion, IngestJob, KnowledgeBase, Message
 from application.knowledge_base.tasks import embed_document_chunks_async, process_document_async
 
 
@@ -385,3 +386,156 @@ class RetrievalSearchApiTests(APITestCase):
         self.assertEqual(response.data["code"], 400)
         self.assertEqual(chunk.embedding_status, "completed")
         self.assertEqual(chunk.embedding_error, "")
+
+
+@override_settings(
+    EMBEDDING_PROVIDER="fake",
+    EMBEDDING_MODEL="fake-test-model",
+    EMBEDDING_DIMENSION=1024,
+    EMBEDDING_VECTOR_STORAGE_DIMENSION=1024,
+    CHAT_PROVIDER="fake",
+    CHAT_MODEL="qwen-test",
+    RETRIEVAL_TOP_K_MAX=20,
+)
+class ChatAskApiTests(APITestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create(
+            username="chat-tester",
+            name="Chat Tester",
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client.force_authenticate(self.user)
+        self.client.defaults["HTTP_USER_AGENT"] = "RAGAdminChatTests/1.0"
+        self.knowledge_base = KnowledgeBase.objects.create(name="Chat KB", creator=self.user)
+        self.other_knowledge_base = KnowledgeBase.objects.create(name="Other Chat KB", creator=self.user)
+        self.document = Document.objects.create(
+            knowledge_base=self.knowledge_base,
+            file_name="chat.txt",
+            file_type="txt",
+            file_path="knowledge_base/chat.txt",
+            creator=self.user,
+        )
+        self.provider = FakeEmbeddingProvider(dimension=1024)
+
+    def _completed_chunk(self, content, chunk_index=0):
+        chunk = Chunk.objects.create(document=self.document, content=content, chunk_index=chunk_index, creator=self.user)
+        chunk.mark_embedding_completed(self.provider.embed_texts([content])[0], "fake-test-model")
+        chunk.save(update_fields=[
+            "embedding",
+            "embedding_vector",
+            "embedding_status",
+            "embedding_error",
+            "embedding_model",
+            "embedding_dimension",
+            "embedded_at",
+            "update_datetime",
+        ])
+        return chunk
+
+    def test_chat_ask_returns_answer_citations_and_persists_messages(self):
+        chunk = self._completed_chunk("Refund policy allows returns within 30 days.", 0)
+
+        response = self.client.post(
+            "/api/chat/ask/",
+            {"knowledge_base_id": self.knowledge_base.id, "question": "What is the refund policy?", "top_k": 1},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["code"], 2000)
+        data = response.data["data"]
+        self.assertIn("Fake Qwen answer", data["answer"])
+        self.assertEqual(data["model"], "qwen-test")
+        self.assertEqual(data["citations"][0]["chunk_id"], chunk.id)
+        self.assertTrue(Conversation.objects.filter(id=data["conversation_id"]).exists())
+        self.assertEqual(Message.objects.filter(conversation_id=data["conversation_id"]).count(), 2)
+        self.assertEqual(Message.objects.get(id=data["assistant_message_id"]).citations[0]["chunk_id"], chunk.id)
+
+    def test_chat_ask_continues_existing_conversation(self):
+        self._completed_chunk("Warranty lasts one year.", 0)
+        conversation = Conversation.objects.create(
+            knowledge_base=self.knowledge_base,
+            title="Warranty",
+            provider="fake",
+            model="qwen-test",
+            creator=self.user,
+        )
+
+        response = self.client.post(
+            "/api/chat/ask/",
+            {
+                "knowledge_base_id": self.knowledge_base.id,
+                "conversation_id": conversation.id,
+                "question": "How long is the warranty?",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["conversation_id"], conversation.id)
+        self.assertEqual(Message.objects.filter(conversation=conversation).count(), 2)
+
+    def test_chat_ask_empty_context_returns_success_without_citations(self):
+        response = self.client.post(
+            "/api/chat/ask/",
+            {"knowledge_base_id": self.knowledge_base.id, "question": "Anything here?"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["data"]["citations"], [])
+        self.assertIn("not have enough document context", response.data["data"]["answer"])
+        self.assertEqual(Message.objects.filter(conversation_id=response.data["data"]["conversation_id"]).count(), 2)
+
+    def test_chat_ask_validates_request(self):
+        missing_response = self.client.post("/api/chat/ask/", {"question": "hello"}, format="json")
+        empty_response = self.client.post(
+            "/api/chat/ask/",
+            {"knowledge_base_id": self.knowledge_base.id, "question": "   "},
+            format="json",
+        )
+        top_k_response = self.client.post(
+            "/api/chat/ask/",
+            {"knowledge_base_id": self.knowledge_base.id, "question": "hello", "top_k": 21},
+            format="json",
+        )
+        wrong_conversation = Conversation.objects.create(
+            knowledge_base=self.other_knowledge_base,
+            title="Wrong KB",
+            creator=self.user,
+        )
+        conversation_response = self.client.post(
+            "/api/chat/ask/",
+            {
+                "knowledge_base_id": self.knowledge_base.id,
+                "conversation_id": wrong_conversation.id,
+                "question": "hello",
+            },
+            format="json",
+        )
+
+        self.assertEqual(missing_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(empty_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(top_k_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(conversation_response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_chat_provider_failure_persists_failed_assistant_message(self):
+        self._completed_chunk("Escalation support is available.", 0)
+
+        with patch("application.knowledge_base.chat.get_chat_provider") as provider_factory:
+            provider_factory.return_value.complete.side_effect = ChatProviderError("qwen unavailable")
+            response = self.client.post(
+                "/api/chat/ask/",
+                {"knowledge_base_id": self.knowledge_base.id, "question": "How to escalate?"},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertEqual(response.data["code"], 400)
+        conversation_id = response.data["data"]["conversation_id"]
+        assistant_id = response.data["data"]["assistant_message_id"]
+        self.assertEqual(Message.objects.filter(conversation_id=conversation_id).count(), 2)
+        assistant = Message.objects.get(id=assistant_id)
+        self.assertEqual(assistant.status, "failed")
+        self.assertIn("qwen unavailable", assistant.error_message)

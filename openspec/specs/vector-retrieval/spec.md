@@ -4,7 +4,7 @@ Define semantic retrieval over embedded knowledge-base chunks.
 ## Requirements
 
 ### Requirement: Retrieval Search API
-The system SHALL expose a read-only API endpoint that searches embedded chunks by semantic similarity to a query.
+The system SHALL expose a read-only API endpoint that searches embedded chunks by semantic similarity to a query, and retrieval results SHALL be reusable as citations for chat answers.
 
 #### Scenario: Successful retrieval search
 - **WHEN** an authenticated user posts a non-empty query, an existing `knowledge_base_id`, and an optional `top_k` to the retrieval search endpoint
@@ -13,6 +13,10 @@ The system SHALL expose a read-only API endpoint that searches embedded chunks b
 #### Scenario: Source metadata in results
 - **WHEN** retrieval search returns matching chunks
 - **THEN** each result includes chunk ID, document ID, document file name, knowledge-base ID, chunk content, page number, chunk index, distance, and relevance score.
+
+#### Scenario: Chat citation reuse
+- **WHEN** chat Q&A uses retrieval results as answer context
+- **THEN** it can return those same source metadata fields as citations without running a second retrieval query.
 
 ### Requirement: Retrieval Request Validation
 The system SHALL validate retrieval search requests before calling the embedding provider.
