@@ -170,9 +170,86 @@
 				</el-tab-pane>
 
 				<el-tab-pane label="Q&A Pairs" name="qa">
-					<div class="placeholder-panel">
-						<h3>Q&A Pair Management</h3>
-						<p>Manage question-answer datasets here.</p>
+					<div class="qa-panel">
+						<div class="qa-toolbar">
+							<div class="qa-context">
+								<span class="qa-title">Knowledge Base Q&A</span>
+								<el-tag v-if="conversationId" type="success" effect="plain">Conversation #{{ conversationId }}</el-tag>
+								<el-tag v-else type="info" effect="plain">New conversation</el-tag>
+							</div>
+							<div class="qa-actions">
+								<el-input-number v-model="chatTopK" :min="1" :max="20" controls-position="right" size="small" />
+								<el-button icon="RefreshLeft" :disabled="chatLoading" @click="resetConversation">Reset</el-button>
+							</div>
+						</div>
+
+						<el-alert
+							v-if="!kbId"
+							title="Open this workspace from a knowledge base card before asking questions."
+							type="warning"
+							show-icon
+							:closable="false"
+							class="workspace-alert"
+						/>
+
+						<div ref="chatScrollRef" class="chat-thread" v-loading="chatLoading">
+							<el-empty v-if="!chatMessages.length" description="Ask a question to search documents and generate a cited answer." />
+							<div v-for="message in chatMessages" :key="message.id" class="chat-message" :class="`chat-message-${message.role}`">
+								<div class="message-meta">
+									<el-tag :type="message.role === 'user' ? 'primary' : 'success'" size="small">
+										{{ message.role === 'user' ? 'You' : 'Assistant' }}
+									</el-tag>
+									<span v-if="message.model" class="muted">{{ message.model }}</span>
+								</div>
+								<div class="message-bubble">
+									{{ message.content }}
+								</div>
+
+								<div v-if="message.citations?.length" class="citation-list">
+									<el-collapse>
+										<el-collapse-item
+											v-for="citation in message.citations"
+											:key="`${message.id}-${citation.chunk_id}`"
+											:name="`${message.id}-${citation.chunk_id}`"
+										>
+											<template #title>
+												<div class="citation-title">
+													<span>{{ citation.document_file_name }}</span>
+													<el-tag size="small" type="info">Score {{ formatScore(citation.score) }}</el-tag>
+												</div>
+											</template>
+											<div class="citation-meta">
+												<span>Chunk #{{ citation.chunk_index ?? '-' }}</span>
+												<span>Page {{ citation.page_no ?? '-' }}</span>
+												<span>ID {{ citation.chunk_id }}</span>
+											</div>
+											<div class="citation-content">{{ citation.content }}</div>
+										</el-collapse-item>
+									</el-collapse>
+								</div>
+							</div>
+						</div>
+
+						<div class="chat-composer">
+							<el-input
+								v-model="chatQuestion"
+								type="textarea"
+								:rows="3"
+								resize="none"
+								placeholder="Ask a question about the documents in this knowledge base"
+								:disabled="chatLoading || !kbId"
+								@keydown.enter.exact.prevent="askQuestion"
+							/>
+							<el-button
+								type="primary"
+								icon="Promotion"
+								:loading="chatLoading"
+								:disabled="!canAskQuestion"
+								@click="askQuestion"
+							>
+								Send
+							</el-button>
+						</div>
 					</div>
 				</el-tab-pane>
 				<el-tab-pane label="Settings" name="settings">
@@ -220,11 +297,21 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import type { UploadProps, UploadRequestOptions } from 'element-plus';
-import { DeleteDocument, GetDocumentStatus, GetDocumentVersions, GetDocuments, GetIngestJobs, UploadDocument } from './api';
+import {
+	AskKnowledgeBase,
+	DeleteDocument,
+	GetDocumentStatus,
+	GetDocumentVersions,
+	GetDocuments,
+	GetIngestJobs,
+	UploadDocument,
+	type ChatCitation,
+	type ChatAskResponse,
+} from './api';
 
 interface DocumentRow {
 	id: string | number;
@@ -255,6 +342,14 @@ interface DocumentVersion {
 	create_datetime?: string;
 }
 
+interface ChatMessage {
+	id: string;
+	role: 'user' | 'assistant';
+	content: string;
+	model?: string;
+	citations?: ChatCitation[];
+}
+
 const route = useRoute();
 const router = useRouter();
 
@@ -269,6 +364,12 @@ const isPollingStatuses = ref(false);
 const isPollingJobList = ref(false);
 const documents = ref<DocumentRow[]>([]);
 const ingestJobs = ref<IngestJob[]>([]);
+const chatMessages = ref<ChatMessage[]>([]);
+const chatQuestion = ref('');
+const chatLoading = ref(false);
+const chatTopK = ref(5);
+const conversationId = ref<string | number | null>(null);
+const chatScrollRef = ref<HTMLElement | null>(null);
 const latestJobs = reactive<Record<string | number, IngestJob>>({});
 const statusPollTimer = ref<ReturnType<typeof window.setInterval> | null>(null);
 const jobPollTimer = ref<ReturnType<typeof window.setInterval> | null>(null);
@@ -307,6 +408,10 @@ const versionsDrawer = reactive({
 	loading: false,
 	document: null as DocumentRow | null,
 	versions: [] as DocumentVersion[],
+});
+
+const canAskQuestion = computed(() => {
+	return Boolean(kbId.value && chatQuestion.value.trim() && !chatLoading.value);
 });
 
 // dvadmin paginated endpoints return metadata beside `data`; keep the table state in one shape.
@@ -598,6 +703,70 @@ const refreshJobs = () => {
 	fetchIngestJobs();
 };
 
+const scrollChatToBottom = async () => {
+	await nextTick();
+	if (chatScrollRef.value) {
+		chatScrollRef.value.scrollTop = chatScrollRef.value.scrollHeight;
+	}
+};
+
+const askQuestion = async () => {
+	const question = chatQuestion.value.trim();
+	if (!kbId.value) {
+		ElMessage.warning('Open a knowledge base before asking questions');
+		return;
+	}
+	if (!question) {
+		ElMessage.warning('Enter a question first');
+		return;
+	}
+
+	const localUserMessage: ChatMessage = {
+		id: `user-${Date.now()}`,
+		role: 'user',
+		content: question,
+	};
+	chatMessages.value.push(localUserMessage);
+	chatQuestion.value = '';
+	chatLoading.value = true;
+	await scrollChatToBottom();
+
+	try {
+		const res = await AskKnowledgeBase({
+			knowledge_base_id: kbId.value,
+			question,
+			conversation_id: conversationId.value,
+			top_k: chatTopK.value,
+		});
+		const data = (res?.data || {}) as ChatAskResponse;
+		conversationId.value = data.conversation_id || conversationId.value;
+		chatMessages.value.push({
+			id: `assistant-${data.assistant_message_id || Date.now()}`,
+			role: 'assistant',
+			content: data.answer || 'No answer returned.',
+			model: data.model,
+			citations: data.citations || [],
+		});
+		await scrollChatToBottom();
+	} catch (error) {
+		console.error('Chat ask failed:', error);
+		ElMessage.error('Failed to generate answer');
+	} finally {
+		chatLoading.value = false;
+	}
+};
+
+const resetConversation = () => {
+	conversationId.value = null;
+	chatMessages.value = [];
+	chatQuestion.value = '';
+};
+
+const formatScore = (score?: number) => {
+	if (score === undefined || score === null) return '-';
+	return Number(score).toFixed(3);
+};
+
 const documentStatusMeta = (status: number) => {
 	if (status === 1) return { label: 'Uploaded', type: 'success' };
 	if (status === 0) return { label: 'Disabled', type: 'danger' };
@@ -625,6 +794,7 @@ onMounted(() => {
 watch(kbId, () => {
 	stopStatusPolling();
 	stopJobPolling();
+	resetConversation();
 	fetchDocuments();
 	if (activeTab.value === 'jobs') {
 		fetchIngestJobs();
@@ -735,6 +905,124 @@ onUnmounted(() => {
 	color: #909399;
 }
 
+.qa-panel {
+	display: flex;
+	flex-direction: column;
+	min-height: 560px;
+	gap: 14px;
+}
+
+.qa-toolbar,
+.chat-composer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.qa-context,
+.qa-actions {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+.qa-title {
+	font-size: 16px;
+	font-weight: 600;
+	color: #303133;
+}
+
+.chat-thread {
+	flex: 1;
+	min-height: 360px;
+	max-height: 58vh;
+	overflow-y: auto;
+	border: 1px solid #ebeef5;
+	border-radius: 6px;
+	background: #f7f8fa;
+	padding: 16px;
+}
+
+.chat-message {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-bottom: 16px;
+}
+
+.chat-message-user {
+	align-items: flex-end;
+}
+
+.chat-message-assistant {
+	align-items: flex-start;
+}
+
+.message-meta {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.message-bubble {
+	max-width: min(760px, 82%);
+	padding: 12px 14px;
+	border-radius: 6px;
+	line-height: 1.7;
+	white-space: pre-wrap;
+	word-break: break-word;
+	background: #ffffff;
+	border: 1px solid #ebeef5;
+	color: #303133;
+}
+
+.chat-message-user .message-bubble {
+	background: #ecf5ff;
+	border-color: #d9ecff;
+}
+
+.citation-list {
+	width: min(760px, 82%);
+}
+
+.citation-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	width: 100%;
+	min-width: 0;
+	gap: 10px;
+}
+
+.citation-title span:first-child {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.citation-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	margin-bottom: 8px;
+	color: #909399;
+	font-size: 12px;
+}
+
+.citation-content {
+	max-height: 180px;
+	overflow-y: auto;
+	line-height: 1.7;
+	color: #606266;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.chat-composer :deep(.el-textarea) {
+	flex: 1;
+}
+
 .drawer-item-title {
 	display: flex;
 	align-items: center;
@@ -749,7 +1037,9 @@ onUnmounted(() => {
 
 @media (max-width: 768px) {
 	.dashboard-header,
-	.document-toolbar {
+	.document-toolbar,
+	.qa-toolbar,
+	.chat-composer {
 		align-items: stretch;
 		flex-direction: column;
 	}
@@ -757,6 +1047,12 @@ onUnmounted(() => {
 	.filters,
 	.search-input,
 	.status-select {
+		width: 100%;
+	}
+
+	.message-bubble,
+	.citation-list {
+		max-width: 100%;
 		width: 100%;
 	}
 }

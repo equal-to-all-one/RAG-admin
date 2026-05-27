@@ -21,6 +21,35 @@ export interface IngestJobQuery {
 	status?: string;
 }
 
+export interface ChatAskPayload {
+	knowledge_base_id: string | number;
+	question: string;
+	conversation_id?: string | number | null;
+	top_k?: number;
+}
+
+export interface ChatCitation {
+	chunk_id: string | number;
+	document_id: string | number;
+	document_file_name: string;
+	knowledge_base_id: string | number;
+	content: string;
+	page_no?: number | null;
+	chunk_index?: number;
+	distance?: number;
+	score?: number;
+}
+
+export interface ChatAskResponse {
+	conversation_id: string | number;
+	user_message_id: string | number;
+	assistant_message_id: string | number;
+	answer: string;
+	provider: string;
+	model: string;
+	citations: ChatCitation[];
+}
+
 export function GetDocuments(query: DocumentQuery) {
 	return request({
 		url: documentApiPrefix,
@@ -69,5 +98,15 @@ export function GetIngestJobs(query: IngestJobQuery) {
 		url: ingestJobApiPrefix,
 		method: 'get',
 		params: query,
+	});
+}
+
+export function AskKnowledgeBase(data: ChatAskPayload) {
+	return request({
+		url: '/api/chat/ask/',
+		method: 'post',
+		data,
+		// Qwen generation can take longer than normal CRUD requests.
+		timeout: 120000,
 	});
 }

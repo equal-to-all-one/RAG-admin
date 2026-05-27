@@ -33,3 +33,10 @@ The system SHALL provide a document management interface inside the knowledge-ba
 #### Scenario: Inspecting versions
 - **WHEN** the administrator opens versions for a document
 - **THEN** the frontend fetches `/api/documents/{id}/versions/` and displays related document versions.
+
+### Requirement: Knowledge Base Dashboard Tabs
+The dashboard SHALL provide tabs for document management, ingest job monitoring, Q&A chat, and settings.
+
+#### Scenario: Opening Q&A tab
+- **WHEN** a user opens the Q&A tab from a knowledge-base dashboard
+- **THEN** the dashboard shows a functional chat interface tied to the current knowledge base instead of a placeholder panel.
