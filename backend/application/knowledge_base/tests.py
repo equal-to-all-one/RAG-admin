@@ -8,8 +8,17 @@ from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from application.knowledge_base.embeddings import (
+    FakeEmbeddingProvider,
+    OpenAICompatibleEmbeddingProvider,
+    EmbeddingDimensionError,
+    EmbeddingStorageDimensionError,
+    get_embedding_provider,
+    validate_storage_dimension,
+    validate_embedding_dimensions,
+)
 from application.knowledge_base.models import Chunk, Document, DocumentVersion, IngestJob, KnowledgeBase
-from application.knowledge_base.tasks import process_document_async
+from application.knowledge_base.tasks import embed_document_chunks_async, process_document_async
 
 
 class DocumentUploadApiTests(APITestCase):
@@ -44,10 +53,9 @@ class DocumentUploadApiTests(APITestCase):
                 content_type="text/plain",
             )
 
-            with patch(
-                "application.knowledge_base.views.process_document_async.delay",
-                side_effect=self._run_upload_task_inline,
-            ) as delay_mock:
+            with patch("application.knowledge_base.views.process_document_async.delay", side_effect=self._run_upload_task_inline) as delay_mock, patch(
+                "application.knowledge_base.tasks.embed_document_chunks_async.delay"
+            ):
                 response = self.client.post(
                     "/api/documents/upload/",
                     {"knowledge_base_id": self.knowledge_base.id, "file": upload},
@@ -159,3 +167,94 @@ class IngestJobMonitoringApiTests(APITestCase):
         self.assertEqual(response.data["total"], 1)
         self.assertEqual(response.data["data"][0]["status"], "failed")
         self.assertEqual(response.data["data"][0]["error_message"], "parse failed")
+
+
+class EmbeddingPipelineTests(APITestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create(
+            username="embedding-tester",
+            name="Embedding Tester",
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.knowledge_base = KnowledgeBase.objects.create(name="Embedding KB", creator=self.user)
+        self.document = Document.objects.create(
+            knowledge_base=self.knowledge_base,
+            file_name="embedding.txt",
+            file_type="txt",
+            file_path="knowledge_base/embedding.txt",
+            creator=self.user,
+        )
+
+    def test_fake_provider_is_deterministic_and_dimensioned(self):
+        provider = FakeEmbeddingProvider(dimension=4)
+
+        first = provider.embed_texts(["same text"])[0]
+        second = provider.embed_texts(["same text"])[0]
+
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 4)
+
+    def test_dimension_validation_rejects_wrong_size(self):
+        with self.assertRaises(EmbeddingDimensionError):
+            validate_embedding_dimensions([[0.1, 0.2]], expected_dimension=3)
+
+    def test_storage_dimension_validation_rejects_migration_mismatch(self):
+        with self.assertRaises(EmbeddingStorageDimensionError):
+            validate_storage_dimension(expected_dimension=768, storage_dimension=1024)
+
+    @override_settings(
+        EMBEDDING_PROVIDER="dashscope",
+        EMBEDDING_DASHSCOPE_BASE_URL="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        EMBEDDING_DASHSCOPE_API_KEY="test-key",
+        EMBEDDING_MODEL="text-embedding-v4",
+        EMBEDDING_DIMENSION=1024,
+        EMBEDDING_TIMEOUT=30,
+    )
+    def test_dashscope_provider_uses_openai_compatible_adapter(self):
+        provider = get_embedding_provider()
+
+        self.assertIsInstance(provider, OpenAICompatibleEmbeddingProvider)
+        self.assertEqual(provider.api_base_url, "https://dashscope.aliyuncs.com/compatible-mode/v1")
+        self.assertEqual(provider.model, "text-embedding-v4")
+        self.assertEqual(provider.dimension, 1024)
+
+    @override_settings(
+        EMBEDDING_PROVIDER="fake",
+        EMBEDDING_MODEL="fake-test-model",
+        EMBEDDING_DIMENSION=1024,
+        EMBEDDING_VECTOR_STORAGE_DIMENSION=1024,
+        EMBEDDING_BATCH_SIZE=2,
+    )
+    def test_embedding_task_saves_vectors_and_status(self):
+        Chunk.objects.create(document=self.document, content="Alpha text", chunk_index=0, creator=self.user)
+        Chunk.objects.create(document=self.document, content="Beta text", chunk_index=1, creator=self.user)
+
+        result = embed_document_chunks_async.apply(args=(self.document.id,))
+
+        self.assertTrue(result.successful())
+        chunks = list(Chunk.objects.filter(document=self.document).order_by("chunk_index"))
+        self.assertEqual([chunk.embedding_status for chunk in chunks], ["completed", "completed"])
+        self.assertEqual([chunk.embedding_model for chunk in chunks], ["fake-test-model", "fake-test-model"])
+        self.assertEqual([chunk.embedding_dimension for chunk in chunks], [1024, 1024])
+        self.assertEqual(len(chunks[0].embedding), 1024)
+        self.assertIsNotNone(chunks[0].embedding_vector)
+
+    @override_settings(
+        EMBEDDING_PROVIDER="fake",
+        EMBEDDING_MODEL="fake-test-model",
+        EMBEDDING_DIMENSION=5,
+        EMBEDDING_VECTOR_STORAGE_DIMENSION=1024,
+        EMBEDDING_BATCH_SIZE=1,
+    )
+    def test_embedding_task_records_dimension_failure(self):
+        chunk = Chunk.objects.create(document=self.document, content="Failure text", chunk_index=0, creator=self.user)
+
+        with patch("application.knowledge_base.tasks.get_embedding_provider") as provider_factory:
+            provider_factory.return_value.embed_texts.return_value = [[0.1, 0.2]]
+            result = embed_document_chunks_async.apply(args=(self.document.id,))
+
+        chunk.refresh_from_db()
+        self.assertTrue(result.successful())
+        self.assertEqual(chunk.embedding_status, "failed")
+        self.assertIn("does not match pgvector storage dimension", chunk.embedding_error)

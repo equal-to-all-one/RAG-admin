@@ -1,5 +1,11 @@
 from django.db import models
+from django.utils import timezone
 from dvadmin.utils.models import CoreModel
+
+try:
+    from pgvector.django import VectorField
+except ImportError:
+    VectorField = None
 
 class KnowledgeBase(CoreModel):
     name = models.CharField(max_length=255, verbose_name="知识库名称", help_text="知识库名称")
@@ -52,11 +58,43 @@ class IngestJob(CoreModel):
         ordering = ("-create_datetime",)
 
 class Chunk(CoreModel):
+    EMBEDDING_STATUS_CHOICES = (
+        ("pending", "Pending"),
+        ("processing", "Processing"),
+        ("completed", "Completed"),
+        ("failed", "Failed"),
+    )
+
     document = models.ForeignKey(Document, on_delete=models.CASCADE, verbose_name="所属文档", help_text="所属文档")
     content = models.TextField(verbose_name="文本内容", help_text="文本内容")
-    embedding = models.JSONField(null=True, blank=True, verbose_name="向量表示", help_text="向量表示")  # Use JSONField for now, can be changed to vector later
+    embedding = models.JSONField(null=True, blank=True, verbose_name="向量表示", help_text="向量表示")
+    if VectorField:
+        embedding_vector = VectorField(dimensions=1024, null=True, blank=True, verbose_name="向量表示", help_text="向量表示")
+    else:
+        embedding_vector = models.JSONField(null=True, blank=True, verbose_name="向量表示", help_text="向量表示")
+    embedding_status = models.CharField(
+        max_length=50,
+        choices=EMBEDDING_STATUS_CHOICES,
+        default="pending",
+        verbose_name="向量状态",
+        help_text="向量状态",
+    )
+    embedding_error = models.TextField(null=True, blank=True, verbose_name="向量错误", help_text="向量错误")
+    embedding_model = models.CharField(max_length=255, null=True, blank=True, verbose_name="向量模型", help_text="向量模型")
+    embedding_dimension = models.IntegerField(null=True, blank=True, verbose_name="向量维度", help_text="向量维度")
+    embedded_at = models.DateTimeField(null=True, blank=True, verbose_name="向量生成时间", help_text="向量生成时间")
     page_no = models.IntegerField(null=True, blank=True, verbose_name="页码", help_text="页码")
     chunk_index = models.IntegerField(verbose_name="分片序号", help_text="分片序号")
+
+    def mark_embedding_completed(self, vector, model_name):
+        # Keep the JSON field as a temporary compatibility copy while pgvector is the retrieval source of truth.
+        self.embedding_vector = vector
+        self.embedding = vector
+        self.embedding_model = model_name
+        self.embedding_dimension = len(vector)
+        self.embedding_status = "completed"
+        self.embedding_error = ""
+        self.embedded_at = timezone.now()
 
     class Meta:
         db_table = "knowledge_base_chunk"

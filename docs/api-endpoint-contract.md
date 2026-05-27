@@ -71,6 +71,24 @@ Supported query filters:
 
 Rows include document context fields such as `document_file_name`, `document_file_type`, and `knowledge_base` in addition to the base ingest job fields.
 
+## Embeddings
+
+Embeddings are generated asynchronously after document parsing creates `Chunk` rows.
+
+Recommended China-friendly provider configuration:
+
+| Variable | Purpose |
+|---|---|
+| `EMBEDDING_PROVIDER=dashscope` | Use Alibaba Cloud Model Studio / DashScope compatible-mode embeddings |
+| `EMBEDDING_DASHSCOPE_API_KEY` | DashScope API key |
+| `EMBEDDING_MODEL=text-embedding-v4` | Initial recommended embedding model |
+| `EMBEDDING_DIMENSION=1024` | Vector dimension used by the current pgvector column |
+| `EMBEDDING_VECTOR_STORAGE_DIMENSION=1024` | Fixed database vector column dimension; changing this requires a migration |
+| `EMBEDDING_BATCH_SIZE=10` | Chunk batch size per embedding request |
+| `EMBEDDING_TIMEOUT=30` | Provider request timeout in seconds |
+
+Local tests use `EMBEDDING_PROVIDER=fake`, which produces deterministic fixed-dimension vectors without network access.
+
 ## Non-Canonical Routes
 
 These old nested shapes are not the final contract and should not be used by frontend code:

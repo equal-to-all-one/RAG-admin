@@ -75,6 +75,21 @@ See `docs/api-endpoint-contract.md` for the full endpoint table. Do not use old 
 4. **Embedding phase**
    Choose embedding provider boundary. Add embedding fields/migrations, generation task, retry/failure handling, and config storage.
 
+   Recommended provider for China-friendly access: Alibaba Cloud Model Studio / DashScope compatible-mode embeddings.
+   DeepSeek is not the default here because its public API currently does not expose a dedicated embeddings endpoint.
+   Suggested local environment:
+
+   ```env
+   EMBEDDING_PROVIDER=dashscope
+   EMBEDDING_DASHSCOPE_API_KEY=<your-dashscope-api-key>
+   EMBEDDING_MODEL=text-embedding-v4
+   EMBEDDING_DIMENSION=1024
+   EMBEDDING_VECTOR_STORAGE_DIMENSION=1024
+   EMBEDDING_BATCH_SIZE=10
+   EMBEDDING_TIMEOUT=30
+   ```
+   Keep `EMBEDDING_DIMENSION` aligned with `EMBEDDING_VECTOR_STORAGE_DIMENSION`; changing the stored dimension requires a database migration.
+
 5. **Retrieval phase**
    Add vector search endpoint over chunks, filtered by knowledge-base permissions.
 

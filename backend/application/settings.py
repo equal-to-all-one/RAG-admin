@@ -382,6 +382,18 @@ DJANGO_CELERY_BEAT_TZ_AWARE = False
 CELERY_TIMEZONE = "Asia/Shanghai"  # celery 时区问题
 CELERY_BROKER_URL = f"{REDIS_URL}/{CELERY_BROKER_DB}"
 CELERY_RESULT_BACKEND = f"{REDIS_URL}/{CELERY_BROKER_DB}"
+
+EMBEDDING_PROVIDER = os.environ.get("EMBEDDING_PROVIDER", "fake")
+EMBEDDING_API_BASE_URL = os.environ.get("EMBEDDING_API_BASE_URL", "")
+EMBEDDING_DASHSCOPE_BASE_URL = os.environ.get("EMBEDDING_DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
+EMBEDDING_API_KEY = os.environ.get("EMBEDDING_API_KEY", "")
+EMBEDDING_DASHSCOPE_API_KEY = os.environ.get("EMBEDDING_DASHSCOPE_API_KEY", os.environ.get("DASHSCOPE_API_KEY", ""))
+EMBEDDING_MODEL = os.environ.get("EMBEDDING_MODEL", "fake-embedding")
+EMBEDDING_DIMENSION = int(os.environ.get("EMBEDDING_DIMENSION", "1024"))
+EMBEDDING_VECTOR_STORAGE_DIMENSION = int(os.environ.get("EMBEDDING_VECTOR_STORAGE_DIMENSION", "1024"))
+EMBEDDING_BATCH_SIZE = int(os.environ.get("EMBEDDING_BATCH_SIZE", "10"))
+EMBEDDING_TIMEOUT = int(os.environ.get("EMBEDDING_TIMEOUT", "30"))
+
 # 静态页面压缩
 STATICFILES_STORAGE = "whitenoise.storage.CompressedStaticFilesStorage"
 

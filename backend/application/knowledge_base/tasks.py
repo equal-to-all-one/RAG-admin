@@ -1,10 +1,16 @@
 import os
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
+from django.conf import settings
 from django.utils import timezone
 import logging
 
 from application.knowledge_base.models import IngestJob, Chunk
+from application.knowledge_base.embeddings import (
+    get_embedding_provider,
+    validate_embedding_dimensions,
+    validate_storage_dimension,
+)
 from application.knowledge_base.parsers import (
     extract_from_pdf, 
     extract_from_docx, 
@@ -73,6 +79,7 @@ def process_document_async(self, job_id):
         # Clear old chunks if any
         Chunk.objects.filter(document=document).delete()
         Chunk.objects.bulk_create(chunk_objects)
+        embed_document_chunks_async.delay(document.id)
         
         # Mark as completed
         job.status = 'completed'
@@ -100,3 +107,64 @@ def process_document_async(self, job_id):
         except self.MaxRetriesExceededError:
             pass
         return str(e)
+
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=180, soft_time_limit=600, time_limit=900)
+def embed_document_chunks_async(self, document_id):
+    chunks = list(
+        Chunk.objects.filter(document_id=document_id)
+        .exclude(embedding_status='completed')
+        .order_by('chunk_index')
+    )
+    if not chunks:
+        return f"No chunks require embeddings for document {document_id}."
+
+    provider = get_embedding_provider()
+    batch_size = max(1, settings.EMBEDDING_BATCH_SIZE)
+    embedded_count = 0
+    storage_dimension = getattr(settings, 'EMBEDDING_VECTOR_STORAGE_DIMENSION', 1024)
+
+    for start in range(0, len(chunks), batch_size):
+        batch = chunks[start:start + batch_size]
+        batch_ids = [chunk.id for chunk in batch]
+        Chunk.objects.filter(id__in=batch_ids).update(
+            embedding_status='processing',
+            embedding_error='',
+            update_datetime=timezone.now(),
+        )
+
+        try:
+            # The pgvector column has a fixed database dimension, so reject mismatched config before saving.
+            validate_storage_dimension(settings.EMBEDDING_DIMENSION, storage_dimension)
+            vectors = provider.embed_texts([chunk.content for chunk in batch])
+            validate_embedding_dimensions(vectors, settings.EMBEDDING_DIMENSION)
+            for chunk, vector in zip(batch, vectors):
+                chunk.mark_embedding_completed(vector, settings.EMBEDDING_MODEL)
+                chunk.save(update_fields=[
+                    'embedding',
+                    'embedding_vector',
+                    'embedding_status',
+                    'embedding_error',
+                    'embedding_model',
+                    'embedding_dimension',
+                    'embedded_at',
+                    'update_datetime',
+                ])
+                embedded_count += 1
+        except Exception as e:
+            Chunk.objects.filter(id__in=batch_ids).update(
+                embedding_status='failed',
+                embedding_error=str(e),
+                update_datetime=timezone.now(),
+            )
+            logger.error(f"Embedding failed for document {document_id}, chunks {batch_ids}: {e}")
+            # In eager test runs, returning keeps the recorded failure state assertable instead of raising Retry.
+            if getattr(settings, 'CELERY_TASK_ALWAYS_EAGER', False) or getattr(self.request, 'is_eager', False):
+                return str(e)
+            try:
+                self.retry(exc=e)
+            except self.MaxRetriesExceededError:
+                pass
+            return str(e)
+
+    return f"Embedded {embedded_count} chunks for document {document_id}."
