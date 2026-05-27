@@ -393,6 +393,7 @@ EMBEDDING_DIMENSION = int(os.environ.get("EMBEDDING_DIMENSION", "1024"))
 EMBEDDING_VECTOR_STORAGE_DIMENSION = int(os.environ.get("EMBEDDING_VECTOR_STORAGE_DIMENSION", "1024"))
 EMBEDDING_BATCH_SIZE = int(os.environ.get("EMBEDDING_BATCH_SIZE", "10"))
 EMBEDDING_TIMEOUT = int(os.environ.get("EMBEDDING_TIMEOUT", "30"))
+RETRIEVAL_TOP_K_MAX = int(os.environ.get("RETRIEVAL_TOP_K_MAX", "20"))
 
 # 静态页面压缩
 STATICFILES_STORAGE = "whitenoise.storage.CompressedStaticFilesStorage"

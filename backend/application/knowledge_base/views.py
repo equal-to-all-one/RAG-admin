@@ -1,10 +1,16 @@
 import os
-from rest_framework import viewsets, status
+from rest_framework import status, views
 from rest_framework.decorators import action
 from django.conf import settings
+from application.knowledge_base.embeddings import EmbeddingError
 from application.knowledge_base.models import KnowledgeBase, Document, DocumentVersion, IngestJob, Chunk
+from application.knowledge_base.retrieval import search_knowledge_base_chunks
 from application.knowledge_base.serializers import (
-    KnowledgeBaseSerializer, DocumentSerializer, IngestJobSerializer, DocumentVersionSerializer
+    KnowledgeBaseSerializer,
+    DocumentSerializer,
+    IngestJobSerializer,
+    DocumentVersionSerializer,
+    RetrievalSearchSerializer,
 )
 from application.knowledge_base.tasks import process_document_async
 from dvadmin.utils.json_response import DetailResponse, ErrorResponse
@@ -169,3 +175,28 @@ class IngestJobViewSet(CustomModelViewSet):
         if file_name:
             queryset = queryset.filter(document__file_name__icontains=file_name)
         return queryset.order_by('-create_datetime')
+
+
+class RetrievalSearchView(views.APIView):
+    """
+    Semantic chunk retrieval for one knowledge base.
+    """
+
+    def post(self, request):
+        serializer = RetrievalSearchSerializer(data=request.data)
+        if not serializer.is_valid():
+            return ErrorResponse(data=serializer.errors, msg="Invalid retrieval request.", status=status.HTTP_400_BAD_REQUEST)
+
+        data = serializer.validated_data
+        try:
+            results = search_knowledge_base_chunks(
+                knowledge_base_id=data["knowledge_base_id"],
+                query=data["query"],
+                top_k=data["top_k"],
+            )
+        except EmbeddingError as exc:
+            return ErrorResponse(msg=str(exc), status=status.HTTP_502_BAD_GATEWAY)
+        except Exception as exc:
+            return ErrorResponse(msg=f"Retrieval search failed: {exc}", status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        return DetailResponse(data=[result.__dict__ for result in results])

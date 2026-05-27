@@ -89,6 +89,34 @@ Recommended China-friendly provider configuration:
 
 Local tests use `EMBEDDING_PROVIDER=fake`, which produces deterministic fixed-dimension vectors without network access.
 
+## Retrieval
+
+`POST /api/retrieval/search/` searches completed chunk embeddings in one knowledge base.
+
+Request JSON:
+
+| Field | Required | Notes |
+|---|---|---|
+| `knowledge_base_id` | Yes | Existing knowledge-base ID to search |
+| `query` | Yes | Non-empty semantic search text |
+| `top_k` | No | Number of results, default `5`, maximum `20` unless `RETRIEVAL_TOP_K_MAX` is changed |
+
+Response `data` is an array ordered from most relevant to least relevant. Each row includes:
+
+| Field | Notes |
+|---|---|
+| `chunk_id` | Matched chunk ID |
+| `document_id` | Source document ID |
+| `document_file_name` | Source file name |
+| `knowledge_base_id` | Source knowledge-base ID |
+| `content` | Full chunk content for future chat assembly |
+| `page_no` | Source page number when available |
+| `chunk_index` | Chunk order within the document |
+| `distance` | pgvector cosine distance, lower is better |
+| `score` | Relevance score derived from cosine distance, higher is better |
+
+Retrieval uses the configured embedding provider to embed the query and pgvector cosine ordering over `Chunk.embedding_vector`. Only chunks with `embedding_status=completed` and non-null vectors are eligible.
+
 ## Non-Canonical Routes
 
 These old nested shapes are not the final contract and should not be used by frontend code:

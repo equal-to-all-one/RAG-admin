@@ -30,3 +30,22 @@ class ChunkSerializer(CustomModelSerializer):
     class Meta:
         model = Chunk
         fields = '__all__'
+
+
+class RetrievalSearchSerializer(serializers.Serializer):
+    knowledge_base_id = serializers.IntegerField(required=True)
+    query = serializers.CharField(required=True, allow_blank=False, trim_whitespace=True)
+    top_k = serializers.IntegerField(required=False, default=5, min_value=1)
+
+    def validate_knowledge_base_id(self, value):
+        if not KnowledgeBase.objects.filter(id=value).exists():
+            raise serializers.ValidationError("Invalid knowledge base ID.")
+        return value
+
+    def validate_top_k(self, value):
+        from django.conf import settings
+
+        max_top_k = getattr(settings, "RETRIEVAL_TOP_K_MAX", 20)
+        if value > max_top_k:
+            raise serializers.ValidationError(f"top_k must be less than or equal to {max_top_k}.")
+        return value

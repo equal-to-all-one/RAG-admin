@@ -9,6 +9,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from application.knowledge_base.embeddings import (
+    EmbeddingError,
     FakeEmbeddingProvider,
     OpenAICompatibleEmbeddingProvider,
     EmbeddingDimensionError,
@@ -258,3 +259,129 @@ class EmbeddingPipelineTests(APITestCase):
         self.assertTrue(result.successful())
         self.assertEqual(chunk.embedding_status, "failed")
         self.assertIn("does not match pgvector storage dimension", chunk.embedding_error)
+
+
+@override_settings(
+    EMBEDDING_PROVIDER="fake",
+    EMBEDDING_MODEL="fake-test-model",
+    EMBEDDING_DIMENSION=1024,
+    EMBEDDING_VECTOR_STORAGE_DIMENSION=1024,
+    RETRIEVAL_TOP_K_MAX=20,
+)
+class RetrievalSearchApiTests(APITestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create(
+            username="retrieval-tester",
+            name="Retrieval Tester",
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client.force_authenticate(self.user)
+        self.client.defaults["HTTP_USER_AGENT"] = "RAGAdminRetrievalTests/1.0"
+        self.knowledge_base = KnowledgeBase.objects.create(name="Retrieval KB", creator=self.user)
+        self.other_knowledge_base = KnowledgeBase.objects.create(name="Other Retrieval KB", creator=self.user)
+        self.document = Document.objects.create(
+            knowledge_base=self.knowledge_base,
+            file_name="retrieval.txt",
+            file_type="txt",
+            file_path="knowledge_base/retrieval.txt",
+            creator=self.user,
+        )
+        self.other_document = Document.objects.create(
+            knowledge_base=self.other_knowledge_base,
+            file_name="other-retrieval.txt",
+            file_type="txt",
+            file_path="knowledge_base/other-retrieval.txt",
+            creator=self.user,
+        )
+        self.provider = FakeEmbeddingProvider(dimension=1024)
+
+    def _completed_chunk(self, document, content, chunk_index):
+        chunk = Chunk.objects.create(document=document, content=content, chunk_index=chunk_index, creator=self.user)
+        chunk.mark_embedding_completed(self.provider.embed_texts([content])[0], "fake-test-model")
+        chunk.save(update_fields=[
+            "embedding",
+            "embedding_vector",
+            "embedding_status",
+            "embedding_error",
+            "embedding_model",
+            "embedding_dimension",
+            "embedded_at",
+            "update_datetime",
+        ])
+        return chunk
+
+    def test_retrieval_search_orders_results_by_similarity(self):
+        target = self._completed_chunk(self.document, "target policy answer", 0)
+        self._completed_chunk(self.document, "unrelated operational note", 1)
+
+        response = self.client.post(
+            "/api/retrieval/search/",
+            {"knowledge_base_id": self.knowledge_base.id, "query": "target policy answer", "top_k": 2},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["code"], 2000)
+        self.assertEqual(len(response.data["data"]), 2)
+        self.assertEqual(response.data["data"][0]["chunk_id"], target.id)
+        self.assertEqual(response.data["data"][0]["document_file_name"], "retrieval.txt")
+        self.assertEqual(response.data["data"][0]["knowledge_base_id"], self.knowledge_base.id)
+        self.assertEqual(response.data["data"][0]["distance"], 0.0)
+        self.assertEqual(response.data["data"][0]["score"], 1.0)
+
+    def test_retrieval_filters_knowledge_base_and_unavailable_embeddings(self):
+        expected = self._completed_chunk(self.document, "scoped answer", 0)
+        self._completed_chunk(self.other_document, "scoped answer", 0)
+        Chunk.objects.create(document=self.document, content="pending answer", chunk_index=1, creator=self.user)
+        failed = Chunk.objects.create(document=self.document, content="failed answer", chunk_index=2, creator=self.user)
+        failed.embedding_status = "failed"
+        failed.embedding_error = "provider failed"
+        failed.save(update_fields=["embedding_status", "embedding_error", "update_datetime"])
+
+        response = self.client.post(
+            "/api/retrieval/search/",
+            {"knowledge_base_id": self.knowledge_base.id, "query": "scoped answer", "top_k": 5},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual([row["chunk_id"] for row in response.data["data"]], [expected.id])
+
+    def test_retrieval_validates_required_fields_empty_query_and_top_k(self):
+        missing_response = self.client.post("/api/retrieval/search/", {"query": "hello"}, format="json")
+        empty_response = self.client.post(
+            "/api/retrieval/search/",
+            {"knowledge_base_id": self.knowledge_base.id, "query": "   "},
+            format="json",
+        )
+        top_k_response = self.client.post(
+            "/api/retrieval/search/",
+            {"knowledge_base_id": self.knowledge_base.id, "query": "hello", "top_k": 21},
+            format="json",
+        )
+
+        self.assertEqual(missing_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(empty_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(top_k_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(missing_response.data["code"], 400)
+        self.assertIn("knowledge_base_id", missing_response.data["data"])
+        self.assertIn("query", empty_response.data["data"])
+        self.assertIn("top_k", top_k_response.data["data"])
+
+    def test_retrieval_provider_failure_returns_error_without_mutating_chunks(self):
+        chunk = self._completed_chunk(self.document, "stable stored chunk", 0)
+
+        with patch("application.knowledge_base.retrieval.get_embedding_provider") as provider_factory:
+            provider_factory.return_value.embed_texts.side_effect = EmbeddingError("provider unavailable")
+            response = self.client.post(
+                "/api/retrieval/search/",
+                {"knowledge_base_id": self.knowledge_base.id, "query": "stable stored chunk"},
+                format="json",
+            )
+
+        chunk.refresh_from_db()
+        self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertEqual(response.data["code"], 400)
+        self.assertEqual(chunk.embedding_status, "completed")
+        self.assertEqual(chunk.embedding_error, "")
