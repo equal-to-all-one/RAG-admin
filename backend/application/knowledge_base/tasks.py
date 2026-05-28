@@ -17,6 +17,7 @@ from application.knowledge_base.parsers import (
     extract_from_txt, 
     chunk_text_with_context
 )
+from application.knowledge_base.storage import resolve_media_path
 
 logger = logging.getLogger(__name__)
 
@@ -35,15 +36,8 @@ def process_document_async(self, job_id):
     job.started_at = timezone.now()
     job.save(update_fields=['status', 'started_at'])
     
-    # The file path in database might be relative or media specific, we assume it's absolute or relative to cwd here.
-    # In Django, typically file_path is relative to MEDIA_ROOT. We should ensure it points to real file.
-    from django.conf import settings
-    
-    # Simple check if file_path is absolute, if not prepend mapping (this depends on upload view logic)
-    # The design says it saves to MEDIA_ROOT. 
-    file_path = document.file_path
-    if not os.path.isabs(file_path) and not os.path.exists(file_path):
-        file_path = os.path.join(settings.MEDIA_ROOT, file_path)
+    # Use the same relative-path rule as cleanup: document paths are MEDIA_ROOT-relative unless absolute.
+    file_path = resolve_media_path(document.file_path, require_media_root=False)
     
     try:
         # Determine extraction strategy

@@ -6,6 +6,7 @@ from application.knowledge_base.chat import ChatAskError, ask_knowledge_base
 from application.knowledge_base.embeddings import EmbeddingError
 from application.knowledge_base.models import KnowledgeBase, Document, DocumentVersion, IngestJob, Chunk
 from application.knowledge_base.retrieval import search_knowledge_base_chunks
+from application.knowledge_base.storage import delete_media_files, remove_media_dir
 from application.knowledge_base.serializers import (
     ChatAskSerializer,
     KnowledgeBaseSerializer,
@@ -18,6 +19,7 @@ from application.knowledge_base.tasks import process_document_async
 from dvadmin.utils.json_response import DetailResponse, ErrorResponse
 from dvadmin.utils.viewset import CustomModelViewSet
 
+
 class KnowledgeBaseViewSet(CustomModelViewSet):
     """
     知识库管理
@@ -28,6 +30,18 @@ class KnowledgeBaseViewSet(CustomModelViewSet):
     update_serializer_class = KnowledgeBaseSerializer
     filter_fields = ['name', 'status']
     search_fields = ['name']
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        documents = Document.objects.filter(knowledge_base=instance)
+        file_paths = list(documents.values_list("file_path", flat=True))
+        file_paths.extend(DocumentVersion.objects.filter(document__knowledge_base=instance).values_list("file_path", flat=True))
+        upload_dir = os.path.join(settings.MEDIA_ROOT, "knowledge_base", str(instance.id))
+
+        response = super().destroy(request, *args, **kwargs)
+        delete_media_files(file_paths)
+        remove_media_dir(upload_dir)
+        return response
 
 class DocumentViewSet(CustomModelViewSet):
     """

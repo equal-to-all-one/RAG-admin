@@ -1,3 +1,4 @@
+import os
 import shutil
 import tempfile
 from unittest.mock import patch
@@ -20,6 +21,7 @@ from application.knowledge_base.embeddings import (
 )
 from application.knowledge_base.chat_providers import ChatProviderError
 from application.knowledge_base.models import Chunk, Conversation, Document, DocumentVersion, IngestJob, KnowledgeBase, Message
+from application.knowledge_base.storage import resolve_media_path
 from application.knowledge_base.tasks import embed_document_chunks_async, process_document_async
 
 
@@ -118,6 +120,92 @@ class DocumentUploadApiTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(response.data["code"], 400)
         self.assertIn("not allowed", response.data["msg"])
+
+
+class KnowledgeBaseDeletionCleanupTests(APITestCase):
+    def setUp(self):
+        self.media_root = tempfile.mkdtemp()
+        self.user = get_user_model().objects.create(
+            username="kb-delete-tester",
+            name="KB Delete Tester",
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client.force_authenticate(self.user)
+        self.client.defaults["HTTP_USER_AGENT"] = "RAGAdminKnowledgeBaseDeleteTests/1.0"
+
+    def tearDown(self):
+        shutil.rmtree(self.media_root, ignore_errors=True)
+
+    def test_delete_knowledge_base_removes_descendants_and_uploaded_media(self):
+        knowledge_base = KnowledgeBase.objects.create(name="Delete Cleanup KB", creator=self.user)
+        upload_dir = os.path.join(self.media_root, "knowledge_base", str(knowledge_base.id))
+        os.makedirs(upload_dir, exist_ok=True)
+        file_path = os.path.join(upload_dir, "cleanup.txt")
+        with open(file_path, "w", encoding="utf-8") as handle:
+            handle.write("delete cleanup test")
+        with open(os.path.join(upload_dir, "older-orphan.txt"), "w", encoding="utf-8") as handle:
+            handle.write("file left by previous delete behavior")
+        stored_file_path = os.path.join("knowledge_base", str(knowledge_base.id), "cleanup.txt")
+
+        document = Document.objects.create(
+            knowledge_base=knowledge_base,
+            file_name="cleanup.txt",
+            file_type="txt",
+            file_path=stored_file_path,
+            creator=self.user,
+        )
+        # Initial versions currently share the same stored file path as their parent document.
+        DocumentVersion.objects.create(
+            document=document,
+            version_no="1.0",
+            version_desc="Initial upload",
+            file_path=stored_file_path,
+            creator=self.user,
+        )
+        IngestJob.objects.create(document=document, status="completed", creator=self.user)
+        Chunk.objects.create(document=document, content="cleanup chunk", chunk_index=0, creator=self.user)
+        conversation = Conversation.objects.create(
+            knowledge_base=knowledge_base,
+            title="Cleanup chat",
+            creator=self.user,
+        )
+        Message.objects.create(conversation=conversation, role="user", content="cleanup?", creator=self.user)
+
+        with override_settings(MEDIA_ROOT=self.media_root):
+            response = self.client.delete(f"/api/knowledge_base/{knowledge_base.id}/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(KnowledgeBase.objects.filter(id=knowledge_base.id).exists())
+        self.assertFalse(Document.objects.filter(id=document.id).exists())
+        self.assertFalse(DocumentVersion.objects.filter(document_id=document.id).exists())
+        self.assertFalse(IngestJob.objects.filter(document_id=document.id).exists())
+        self.assertFalse(Chunk.objects.filter(document_id=document.id).exists())
+        self.assertFalse(Conversation.objects.filter(id=conversation.id).exists())
+        self.assertFalse(Message.objects.filter(conversation_id=conversation.id).exists())
+        self.assertFalse(os.path.exists(file_path))
+        self.assertFalse(os.path.exists(upload_dir))
+
+
+class KnowledgeBaseStoragePathTests(APITestCase):
+    def test_resolve_media_path_accepts_media_prefixed_and_media_relative_paths(self):
+        media_root = tempfile.mkdtemp()
+        try:
+            with override_settings(MEDIA_ROOT=media_root):
+                self.assertEqual(
+                    resolve_media_path(os.path.join("knowledge_base", "1", "doc.txt")),
+                    os.path.join(media_root, "knowledge_base", "1", "doc.txt"),
+                )
+
+            relative_media_root = "media"
+            with override_settings(MEDIA_ROOT=relative_media_root):
+                media_root_abs = os.path.abspath(relative_media_root)
+                self.assertEqual(
+                    resolve_media_path(os.path.join("media", "knowledge_base", "1", "doc.txt")),
+                    os.path.join(media_root_abs, "knowledge_base", "1", "doc.txt"),
+                )
+        finally:
+            shutil.rmtree(media_root, ignore_errors=True)
 
 
 class IngestJobMonitoringApiTests(APITestCase):
